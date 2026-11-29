@@ -8,7 +8,7 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.poga.app"
+      "bundleIdentifier": "com.pogafriend.journal"
     },
     "android": {
       "adaptiveIcon": {
@@ -18,7 +18,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.poga.app"
+      "package": "com.pogafriend.journal"
     },
     "web": {
       "favicon": "./assets/favicon.png"

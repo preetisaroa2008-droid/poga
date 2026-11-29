@@ -6,7 +6,12 @@
 // more human than the default). Later, a cloud voice (ElevenLabs) can plug
 // in here and the rest of the app won't change.
 
+import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import * as Speech from 'expo-speech';
+
+import { cloudVoiceSource } from './pogaCloud';
+
+let player: AudioPlayer | null = null;
 
 let chosenVoice: string | null | undefined; // undefined = not looked yet
 
@@ -49,6 +54,32 @@ function forSpeech(text: string): string {
 }
 
 export async function speak(text: string, events: { onDone: () => void }) {
+  // 1. The ElevenLabs voice, if it's switched on in the cloud.
+  const source = cloudVoiceSource(forSpeech(text));
+  if (source) {
+    try {
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+      stopSpeaking();
+      let finished = false;
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        events.onDone();
+      };
+      player = createAudioPlayer(source);
+      player.addListener('playbackStatusUpdate', (status) => {
+        if (status.didJustFinish) done();
+      });
+      player.play();
+      // Safety net in case the "finished" signal never arrives.
+      setTimeout(done, Math.min(60000, 4000 + text.length * 90));
+      return;
+    } catch {
+      // fall back to the phone's voice below
+    }
+  }
+
+  // 2. The phone's own best voice.
   const voice = await pickVoice();
   Speech.speak(forSpeech(text), {
     voice: voice ?? undefined,
@@ -62,4 +93,11 @@ export async function speak(text: string, events: { onDone: () => void }) {
 
 export function stopSpeaking() {
   Speech.stop();
+  if (player) {
+    try {
+      player.pause();
+      player.remove();
+    } catch {}
+    player = null;
+  }
 }

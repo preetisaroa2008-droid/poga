@@ -18,8 +18,8 @@ and can get things wrong, with a link to real helplines. If you say something
 that sounds like you might hurt yourself, Poga stops joking around, says so,
 and opens the helplines straight away (tap to call).
 
-Poga's brain runs on your phone for now (no internet, no AI service yet). Your
-entries are saved only on your phone.
+Poga's brain runs on your phone by default, and can use Claude if you turn on
+the cloud brain (below). Your journal entries are saved only on your phone.
 
 ---
 
@@ -51,29 +51,116 @@ Starts Poga. When the QR code appears, scan it with your iPhone **Camera** and
 open it in Expo Go.
 
 ### Talking in Expo Go
-Expo Go can't do Poga's hands-free listening (that needs the full build, below).
+Expo Go can't do Poga's hands-free listening (that needs the Poga build, below).
 So in Expo Go, tapping the mic opens a text box: tap the **🎤 on your iPhone
-keyboard** and talk, then tap the ↑ button. Poga reacts the same way.
+keyboard** and talk, then tap the ↑ button. If you don't see a 🎤 on the
+keyboard, turn on **Settings → General → Keyboard → Enable Dictation**.
 
 ### See it with some history
 Go to **Moods** and tap **add a sample two weeks**. You'll see the charts fill
 in, and Poga will start noticing patterns when you talk to it. Tap **remove the
 sample entries** at the bottom of Moods to clear them.
 
+### Make Poga's voice sound human (free)
+Poga uses the best voice your iPhone has. iPhones come with a robotic default,
+but you can download much more natural "Premium" voices for free:
+**Settings → Accessibility → Spoken Content** (called **Read & Speak** on newer
+iOS) **→ Voices → English** → pick one marked **Premium** (for example
+"Zoe (Premium)") and tap download. Then close and reopen Poga.
+
 ---
 
-## Get the full voice version (later)
+## Install the Poga build on your iPhone (hands-free talking)
 
-Hands-free listening, where Poga hears you live and reacts while you talk, uses
-your iPhone's built-in speech recognition. That needs a real build of the app
-instead of Expo Go. The free way on a Mac:
+This puts a real "Poga" app on your phone instead of using Expo Go. Then Poga
+works like a voice call: it shows **● Recording** while you talk, knows when
+you've paused, answers out loud, then listens again. It's free and you do it
+once (then again every 7 days, see the note at the end).
 
-1. Install **Xcode** from the Mac App Store (big download).
-2. Plug your iPhone into the Mac with a cable.
-3. In Terminal, inside the poga folder, run `npx expo run:ios --device` and pick your iPhone.
-4. The first time, Xcode asks you to sign in with your Apple ID. Then on the
-   iPhone go to **Settings → General → VPN & Device Management** and trust your
-   Apple ID.
+**On your Mac, first time only:**
+1. Open the **App Store**, search **Xcode**, install it. It's big, so it can
+   take an hour. Open it once, agree to everything, and let it install what it
+   asks for (tick **iOS** if it asks which platforms).
+2. In Xcode's menu bar: **Xcode → Settings → Accounts → + → Apple ID**, and
+   sign in with your normal Apple ID. You'll see a "Personal Team" with your
+   name. That's what lets you put apps on your own phone for free.
+
+**On your iPhone, first time only:**
+3. Plug the iPhone into the Mac with a cable. Tap **Trust** on the phone.
+4. Turn on Developer Mode: **Settings → Privacy & Security → Developer Mode →
+   On**. The phone restarts. (If you don't see Developer Mode, do step 5 once
+   first, then come back.)
+
+**Build Poga (Terminal, one line at a time):**
+5. `cd ~/Desktop/poga`, which goes into your Poga folder.
+6. `git pull`, which downloads the newest code.
+7. `npm install`, which installs the building blocks.
+8. `npx expo run:ios --device`. This builds the real Poga app and installs it
+   on your phone. Pick your iPhone from the list with the arrow keys and press
+   Enter. The first build takes 5 to 15 minutes; lots of text scrolling is
+   normal. If it asks to install CocoaPods, say yes. If it asks for a
+   "development team", pick the one with your name.
+9. The first time, the phone may say **"Untrusted Developer"**. Go to
+   **Settings → General → VPN & Device Management**, tap your Apple ID, tap
+   **Trust**. Then open Poga again.
+10. Poga asks for the microphone and speech recognition. Tap **Allow**. Then just talk.
+
+**Next times:** run `npx expo start --dev-client --tunnel` in the poga folder,
+then open the **Poga** app on your phone (not Expo Go).
+
+**Every 7 days:** free Apple accounts only let your own apps run for 7 days.
+When Poga stops opening, plug in and run step 8 again. (A paid Apple Developer
+account, US$99/year, removes this limit. Not needed for now.)
+
+---
+
+## Turn on Poga's real AI brain (optional)
+
+Out of the box, Poga's replies come from rules on your phone. To give Poga a
+real AI brain (Claude), you set up a tiny free server on Supabase that keeps
+your key secret, then tell the app where it is.
+
+**1. Get a Claude API key** (pay-as-you-go, about US$5 minimum credit)
+- Go to **console.anthropic.com** and sign up.
+- **Settings → Billing**: add US$5 of credit.
+- **Settings → API Keys → Create Key**, name it `poga`, and copy it somewhere
+  safe. It starts with `sk-ant-`. Never put this key in the app or on GitHub.
+
+**2. Make a free Supabase project**
+- Go to **supabase.com**, sign up, click **New project**, name it `poga`,
+  choose the Sydney region, and set any database password. Wait about a minute.
+
+**3. Add Poga's brain to Supabase**
+- In your project, open **Edge Functions → Deploy a new function → Via Editor**.
+- Name it exactly `poga`.
+- Delete the example code, and paste everything from the file
+  `supabase/functions/poga/index.ts` in this folder. Click **Deploy**.
+- Open **Edge Functions → Secrets** (or **Project Settings → Edge Functions**)
+  and add a secret named `ANTHROPIC_API_KEY` with your `sk-ant-...` key.
+
+**4. Tell the app where the brain is**
+- In Supabase, open **Project Settings → API**. Copy the **Project URL** and
+  the **anon public** key.
+- In VS Code, in the poga folder, create a new file called `.env.local` with:
+  ```
+  EXPO_PUBLIC_POGA_URL=https://YOUR-PROJECT.supabase.co/functions/v1/poga
+  EXPO_PUBLIC_POGA_KEY=paste-the-anon-public-key-here
+  ```
+  (Replace `https://YOUR-PROJECT.supabase.co` with your Project URL.)
+- Stop Poga in Terminal with `Control + C` and start it again. Done: Poga now
+  answers with Claude, and falls back to its on-phone brain if the internet
+  is down. `.env.local` is never uploaded to GitHub.
+
+**Which Claude model?** Poga uses **Claude Haiku 5.5** by default, which is very
+cheap (US$5 lasts thousands of replies). For even more thoughtful replies, add
+a secret `POGA_MODEL` with the value `claude-sonnet-5-5` or `claude-opus-5-5`
+(these cost more).
+
+**Optional: ElevenLabs voice.** For the most human voice, make an account at
+**elevenlabs.io**, copy your API key from your profile, and add it as a Supabase
+secret named `ELEVENLABS_API_KEY`. To pick a different voice, add
+`ELEVENLABS_VOICE_ID` with the voice's ID from their Voice Library. The free
+plan has a monthly limit; when it runs out Poga goes back to the iPhone voice.
 
 ---
 
@@ -90,7 +177,10 @@ instead of Expo Go. The free way on a Mac:
 | `src/logic/pogaVoice.ts` | What Poga says back, including the patterns it spots. |
 | `src/logic/safety.ts` | Crisis words and helpline numbers. |
 | `src/logic/journal.ts` | Saves your entries on your phone. |
-| `src/logic/useVoice.ts` | Live speech to text (full build only). |
+| `src/logic/useVoice.ts` | Live speech to text (Poga build only). |
+| `src/logic/pogaSpeaker.ts` | Poga talking out loud (iPhone voice or ElevenLabs). |
+| `src/logic/pogaCloud.ts` | Talks to the cloud brain, if it's set up. |
+| `supabase/functions/poga/index.ts` | The cloud brain (Claude) and voice (ElevenLabs). Runs on Supabase. |
 | `src/theme.ts` | Colours and fonts. |
 
 ## Built with

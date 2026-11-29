@@ -37,6 +37,7 @@ import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
 import { JournalEntry, makeId, useJournal } from '../logic/journal';
 import { buildPogaResponse, greetingFor, PogaResponse, spokenVersion, startOfDay } from '../logic/pogaVoice';
 import { needsCrisisSupport } from '../logic/safety';
+import { askCloud } from '../logic/pogaCloud';
 import { speak, stopSpeaking } from '../logic/pogaSpeaker';
 import { useVoice } from '../logic/useVoice';
 import { colors, fonts, radius } from '../theme';
@@ -134,10 +135,13 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     setLiveMood([]);
   }
 
+  const startingRef = useRef(false);
   async function listenAgain() {
-    if (!handsFreeRef.current) return;
+    if (!handsFreeRef.current || startingRef.current || voice.listening) return;
+    startingRef.current = true;
     voice.reset();
     const ok = await voice.start();
+    startingRef.current = false;
     if (ok) {
       setPhase('listening');
       if (!response) setMood('listening');
@@ -214,9 +218,18 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     setMood('thinking');
     setLiveMood([]);
 
-    setTimeout(() => {
-      const reading = detectEmotions(clean);
-      const reply = buildPogaResponse(clean, reading, entries);
+    const startedAt = Date.now();
+    const reading = detectEmotions(clean);
+    const local = buildPogaResponse(clean, reading, entries);
+    // Ask the cloud brain if it's set up; otherwise use Poga's on-phone brain.
+    // Crisis replies always come from the phone so they're instant and reliable.
+    const cloud = local.crisis ? Promise.resolve(null) : askCloud(clean, entries);
+
+    cloud.then(async (fromCloud) => {
+      // a short pause so Poga looks like it's thinking, even when it's instant
+      const wait = 700 - (Date.now() - startedAt);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      const reply = fromCloud && !local.crisis ? { ...fromCloud, crisis: fromCloud.crisis } : local;
       const entry: JournalEntry = {
         id: makeId(),
         createdAt: Date.now(),
@@ -256,7 +269,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
       } else if (handsFreeRef.current) {
         setTimeout(listenAgain, 1500);
       }
-    }, 700);
+    });
   }
 
   function toggleSound() {
