@@ -5,7 +5,6 @@
 
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import * as Speech from 'expo-speech';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -31,17 +30,21 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GlassCard, MoodChip, SafetyLine } from '../components/Common';
-import { KeyboardIcon, MicIcon, SendIcon, SpeakerIcon, StopIcon } from '../components/Icons';
+import { KeyboardIcon, MicIcon, PauseIcon, SendIcon, SpeakerIcon } from '../components/Icons';
 import Poga, { colorForMood, PogaMood } from '../components/Poga';
 import SupportSheet from '../components/SupportSheet';
 import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
 import { JournalEntry, makeId, useJournal } from '../logic/journal';
 import { buildPogaResponse, greetingFor, PogaResponse, spokenVersion, startOfDay } from '../logic/pogaVoice';
 import { needsCrisisSupport } from '../logic/safety';
+import { speak, stopSpeaking } from '../logic/pogaSpeaker';
 import { useVoice } from '../logic/useVoice';
 import { colors, fonts, radius } from '../theme';
 
 type Phase = 'idle' | 'listening' | 'typing' | 'thinking' | 'responding';
+
+// How long a pause (in milliseconds) means "I've finished, your turn".
+const SILENCE_MS = 1800;
 
 export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => void }) {
   const insets = useSafeAreaInsets();
@@ -59,6 +62,14 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   const [talking, setTalking] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [support, setSupport] = useState<{ open: boolean; urgent: boolean }>({ open: false, urgent: false });
+
+  // Hands-free mode: like a phone call with Poga. It records while you talk,
+  // notices when you've paused, answers, then starts listening again.
+  const [handsFree, setHandsFree] = useState(false);
+  const handsFreeRef = useRef(false);
+  const soundOnRef = useRef(true);
+  handsFreeRef.current = handsFree;
+  soundOnRef.current = soundOn;
 
   const todayCount = entries.filter((e) => e.createdAt >= startOfDay(Date.now()) && !e.sample).length;
   const greeting = useMemo(() => greetingFor(Date.now(), todayCount), [todayCount]);
@@ -84,18 +95,38 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     return () => clearTimeout(t);
   }, [current, phase]);
 
-  // When the microphone stops, Poga answers.
+  // Start listening on its own when the app opens, if you've already
+  // allowed the microphone (just like a voice call).
+  useEffect(() => {
+    if (!voice.available) return;
+    voice.hasPermission().then((ok) => {
+      if (ok) startHandsFree();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voice.available]);
+
+  // When you stop talking for a moment, Poga takes its turn.
+  useEffect(() => {
+    if (phase !== 'listening' || !voice.transcript.trim()) return;
+    const t = setTimeout(() => voice.stop(), SILENCE_MS);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voice.transcript, phase]);
+
+  // When the microphone stops, Poga answers (or keeps listening if you
+  // didn't say anything yet).
   const wasListening = useRef(false);
   useEffect(() => {
     if (wasListening.current && !voice.listening && phase === 'listening') {
       if (voice.transcript.trim()) finish(voice.transcript, true);
+      else if (handsFreeRef.current) setTimeout(listenAgain, 250);
       else backToIdle();
     }
     wasListening.current = voice.listening;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voice.listening]);
 
-  useEffect(() => () => void Speech.stop(), []);
+  useEffect(() => () => stopSpeaking(), []);
 
   function backToIdle() {
     setPhase('idle');
@@ -103,31 +134,71 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     setLiveMood([]);
   }
 
-  async function onMicPress() {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    if (phase === 'listening') {
-      voice.stop();
-      return;
-    }
-    Speech.stop();
-    setTalking(false);
-    setResponse(null);
-    setSavedEntry(null);
-    if (!voice.available) {
-      // Expo Go: use the keyboard's microphone instead.
-      openTyping();
-      return;
-    }
+  async function listenAgain() {
+    if (!handsFreeRef.current) return;
     voice.reset();
     const ok = await voice.start();
     if (ok) {
       setPhase('listening');
-      setMood('listening');
+      if (!response) setMood('listening');
+    } else {
+      setHandsFree(false);
+      backToIdle();
     }
   }
 
+  async function startHandsFree() {
+    stopSpeaking();
+    setTalking(false);
+    handsFreeRef.current = true;
+    setHandsFree(true);
+    await listenAgain();
+  }
+
+  function pauseHandsFree() {
+    handsFreeRef.current = false;
+    setHandsFree(false);
+    stopSpeaking();
+    setTalking(false);
+    if (phase === 'listening') {
+      if (voice.transcript.trim()) voice.stop(); // Poga still answers what you said
+      else {
+        voice.abort();
+        if (!response) backToIdle();
+        else setPhase('responding');
+      }
+    }
+  }
+
+  // After Poga finishes talking, hand the turn back to you.
+  function afterPogaSpoke() {
+    setTalking(false);
+    if (handsFreeRef.current) listenAgain();
+  }
+
+  async function onMicPress() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (handsFree) {
+      pauseHandsFree();
+      return;
+    }
+    if (!voice.available) {
+      // Expo Go can't listen hands-free, so use the keyboard's microphone.
+      openTyping();
+      return;
+    }
+    setResponse(null);
+    setSavedEntry(null);
+    startHandsFree();
+  }
+
   function openTyping() {
-    Speech.stop();
+    if (handsFreeRef.current) {
+      handsFreeRef.current = false;
+      setHandsFree(false);
+      voice.abort();
+    }
+    stopSpeaking();
     setTalking(false);
     setResponse(null);
     setSavedEntry(null);
@@ -171,34 +242,34 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
       setBounceKey((k) => k + 1);
 
       if (reply.crisis) {
+        handsFreeRef.current = false;
+        setHandsFree(false);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
         setSupport({ open: true, urgent: true });
       } else {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
 
-      if (soundOn) {
+      if (soundOnRef.current) {
         setTalking(true);
-        Speech.speak(spokenVersion(reply), {
-          rate: Platform.OS === 'ios' ? 0.52 : 1,
-          pitch: 1.12,
-          onDone: () => setTalking(false),
-          onStopped: () => setTalking(false),
-          onError: () => setTalking(false),
-        });
+        speak(spokenVersion(reply), { onDone: afterPogaSpoke });
+      } else if (handsFreeRef.current) {
+        setTimeout(listenAgain, 1500);
       }
-    }, 1100);
+    }, 700);
   }
 
   function toggleSound() {
-    if (soundOn) {
-      Speech.stop();
-      setTalking(false);
+    if (soundOn && talking) {
+      stopSpeaking();
+      afterPogaSpoke();
     }
     setSoundOn(!soundOn);
   }
 
-  const pogaSize = Math.min(width * 0.5, phase === 'typing' ? 150 : phase === 'responding' ? 118 : 215, height * 0.26);
+  // Keep Poga's last answer on screen while it waits for you to talk again.
+  const showReply = !!response && (phase === 'responding' || (phase === 'listening' && !voice.transcript));
+  const pogaSize = Math.min(width * 0.5, phase === 'typing' ? 150 : showReply ? 118 : 215, height * 0.26);
   const tint = colorForMood(mood);
   const dateLabel = new Date().toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
 
@@ -208,6 +279,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         {/* top bar */}
         <View style={styles.topBar}>
           <Text style={styles.date}>{dateLabel}</Text>
+          <StatusPill state={talking ? 'talking' : phase === 'listening' ? 'recording' : phase === 'thinking' ? 'thinking' : handsFree ? 'waiting' : 'off'} />
           <Pressable onPress={toggleSound} hitSlop={10} style={styles.iconBtn}>
             <SpeakerIcon size={18} muted={!soundOn} color={colors.subtleText} />
           </Pressable>
@@ -229,7 +301,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
             </Animated.View>
           )}
 
-          {phase === 'listening' && (
+          {phase === 'listening' && !showReply && (
             <Animated.View key="listen" entering={FadeIn} style={{ alignItems: 'center', width: '100%' }}>
               <Text style={styles.listeningLabel}>poga is listening</Text>
               <Text style={styles.liveText} numberOfLines={4}>
@@ -251,7 +323,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
             </Animated.View>
           )}
 
-          {phase === 'responding' && response && (
+          {showReply && response && (
             <View style={{ width: '100%' }}>
               <Animated.Text entering={FadeInDown.duration(500)} style={[styles.pogaLine, styles.replyLine]}>
                 {response.line}
@@ -340,7 +412,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
               <Text style={styles.sideLabel}>type</Text>
             </Pressable>
 
-            <MicButton listening={phase === 'listening'} disabled={phase === 'thinking'} onPress={onMicPress} level={voice.level} />
+            <MicButton active={handsFree} disabled={phase === 'thinking' && !handsFree} onPress={onMicPress} level={voice.level} />
 
             <View style={styles.sideBtn}>
               <Text style={styles.sideCount}>{entries.filter((e) => !e.sample).length}</Text>
@@ -350,7 +422,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         )}
         {phase !== 'typing' && (
           <Text style={styles.micLabel}>
-            {phase === 'listening' ? 'tap when you’re done' : phase === 'responding' ? 'tap to keep talking' : ' '}
+            {handsFree ? 'tap to pause' : phase === 'responding' ? 'tap to keep talking' : voice.available ? 'tap to start talking' : ' '}
           </Text>
         )}
         {voice.error && <Text style={styles.error}>{voice.error}</Text>}
@@ -383,7 +455,27 @@ function LiveMoods({ ids }: { ids: EmotionId[] }) {
   );
 }
 
-function MicButton({ listening, disabled, onPress, level }: { listening: boolean; disabled: boolean; onPress: () => void; level: ReturnType<typeof useSharedValue<number>> }) {
+type PillState = 'recording' | 'talking' | 'thinking' | 'waiting' | 'off';
+
+// The little "● Recording" badge at the top, like a voice call.
+function StatusPill({ state }: { state: PillState }) {
+  const dot = useSharedValue(1);
+  useEffect(() => {
+    dot.value = state === 'recording' ? withRepeat(withTiming(0.25, { duration: 700 }), -1, true) : withTiming(1);
+  }, [state, dot]);
+  const dotStyle = useAnimatedStyle(() => ({ opacity: dot.value }));
+  if (state === 'off') return <View />;
+  const label = { recording: 'Recording', talking: 'Poga is talking', thinking: 'Thinking', waiting: 'Listening' }[state];
+  const color = state === 'recording' ? '#FF5C6E' : state === 'talking' ? colors.lilac : colors.subtleText;
+  return (
+    <Animated.View entering={FadeIn} exiting={FadeOut} style={styles.pill}>
+      <Animated.View style={[styles.pillDot, { backgroundColor: color }, dotStyle]} />
+      <Text style={styles.pillText}>{label}</Text>
+    </Animated.View>
+  );
+}
+
+function MicButton({ active: listening, disabled, onPress, level }: { active: boolean; disabled: boolean; onPress: () => void; level: ReturnType<typeof useSharedValue<number>> }) {
   const ring = useSharedValue(0);
   useEffect(() => {
     ring.value = 0;
@@ -397,11 +489,11 @@ function MicButton({ listening, disabled, onPress, level }: { listening: boolean
   const voiceStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + level.value * 0.35 }], opacity: 0.25 + level.value * 0.4 }));
 
   return (
-    <Pressable onPress={onPress} disabled={disabled} accessibilityLabel={listening ? 'Done talking' : 'Talk to Poga'} style={({ pressed }) => [styles.micWrap, { opacity: disabled ? 0.5 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
+    <Pressable onPress={onPress} disabled={disabled} accessibilityLabel={listening ? 'Pause' : 'Talk to Poga'} style={({ pressed }) => [styles.micWrap, { opacity: disabled ? 0.5 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
       <Animated.View style={[styles.micRing, ringStyle]} />
       <Animated.View style={[styles.micRing, voiceStyle]} />
       <LinearGradient colors={listening ? ['#FFFFFF', '#E7DEFF'] : [colors.accent, colors.accentDeep]} start={{ x: 0.1, y: 0 }} end={{ x: 0.9, y: 1 }} style={styles.mic}>
-        {listening ? <StopIcon size={26} /> : <MicIcon size={32} />}
+        {listening ? <PauseIcon size={26} /> : <MicIcon size={32} />}
       </LinearGradient>
     </Pressable>
   );
@@ -410,6 +502,9 @@ function MicButton({ listening, disabled, onPress, level }: { listening: boolean
 const styles = StyleSheet.create({
   screen: { flex: 1, paddingHorizontal: 22 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: 36 },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
+  pillDot: { width: 8, height: 8, borderRadius: 4 },
+  pillText: { color: colors.text, fontFamily: fonts.bodySemi, fontSize: 12.5 },
   date: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1.6 },
   iconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
   pogaArea: { alignItems: 'center', justifyContent: 'center', marginTop: 4 },

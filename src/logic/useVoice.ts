@@ -106,6 +106,25 @@ export function useVoice() {
     speech.current?.stop();
   }, []);
 
+  // Stop straight away and throw away what was heard (used while Poga talks).
+  const abort = useCallback(() => {
+    speech.current?.abort();
+    finalRef.current = '';
+    setFinalText('');
+    setInterim('');
+  }, []);
+
+  // True if you've already said yes to microphone access before.
+  const hasPermission = useCallback(async () => {
+    const m = speech.current;
+    if (!m) return false;
+    try {
+      return (await m.getPermissionsAsync()).granted;
+    } catch {
+      return false;
+    }
+  }, []);
+
   const reset = useCallback(() => {
     finalRef.current = '';
     setFinalText('');
@@ -113,5 +132,5 @@ export function useVoice() {
   }, []);
 
   const transcript = (finalText + ' ' + interim).trim();
-  return { available, listening, transcript, error, level, start, stop, reset };
+  return { available, listening, transcript, error, level, start, stop, abort, reset, hasPermission };
 }

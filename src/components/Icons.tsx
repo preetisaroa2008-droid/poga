@@ -22,6 +22,15 @@ export function StopIcon({ size = 24, color = '#1E1236' }: IconProps) {
   );
 }
 
+export function PauseIcon({ size = 24, color = '#1E1236' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x="6" y="5" width="4.2" height="14" rx="1.6" fill={color} />
+      <Rect x="13.8" y="5" width="4.2" height="14" rx="1.6" fill={color} />
+    </Svg>
+  );
+}
+
 export function KeyboardIcon({ size = 22, color = '#F5F0FF' }: IconProps) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
