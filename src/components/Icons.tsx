@@ -114,3 +114,13 @@ export function SendIcon({ size = 20, color = '#1E1236' }: IconProps) {
     </Svg>
   );
 }
+
+export function PlansTabIcon({ size = 24, color = '#F5F0FF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3.5" y="5" width="17" height="15.5" rx="3" stroke={color} strokeWidth={1.8} />
+      <Path d="M3.5 10h17M8 3v4M16 3v4" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+      <Path d="M9 15l2 2 4-4" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}

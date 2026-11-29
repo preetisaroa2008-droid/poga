@@ -225,6 +225,9 @@ section above first, so testers get real replies.
 | `App.tsx` | The front door: loads fonts and your journal, switches tabs. |
 | `src/screens/TalkScreen.tsx` | Talking to Poga. |
 | `src/screens/WelcomeScreen.tsx` | The first-launch hello and 18+ check. |
+| `src/screens/PlansScreen.tsx` | Plans and to-dos Poga picked up from what you said. |
+| `src/logic/plans.ts` | Finds plans in what you say, and saves them. |
+| `src/logic/reminders.ts` | Phone reminders before a plan, and a check-in after. |
 | `eas.json` | Settings for cloud builds and TestFlight. |
 | `src/screens/JournalScreen.tsx` | The journal timeline and entry details. |
 | `src/screens/MoodsScreen.tsx` | Mood charts and Poga's weekly take. |

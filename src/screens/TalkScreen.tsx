@@ -35,7 +35,20 @@ import Poga, { colorForMood, PogaMood } from '../components/Poga';
 import SupportSheet from '../components/SupportSheet';
 import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
 import { JournalEntry, makeId, useJournal } from '../logic/journal';
-import { buildPogaResponse, greetingFor, PogaResponse, spokenVersion, startOfDay } from '../logic/pogaVoice';
+import {
+  buildPogaResponse,
+  followUpQuestion,
+  followUpReply,
+  greetingFor,
+  liveFace,
+  PogaResponse,
+  smallTalk,
+  spokenVersion,
+  startOfDay,
+  thePlan,
+} from '../logic/pogaVoice';
+import { findPlans, fromDateAndTime, FoundPlan, Plan, planToFollowUp, usePlans, whenLabel } from '../logic/plans';
+import { askForNotifications, cancelReminders, scheduleReminders } from '../logic/reminders';
 import { needsCrisisSupport } from '../logic/safety';
 import { askCloud } from '../logic/pogaCloud';
 import { speak, stopSpeaking } from '../logic/pogaSpeaker';
@@ -51,6 +64,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { entries, addEntry } = useJournal();
+  const { plans, addPlans, updatePlan } = usePlans();
+  const [notedPlans, setNotedPlans] = useState<Plan[]>([]);
+  const [remindersOn, setRemindersOn] = useState(false);
   const voice = useVoice();
 
   const [phase, setPhase] = useState<Phase>('idle');
@@ -73,7 +89,10 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   soundOnRef.current = soundOn;
 
   const todayCount = entries.filter((e) => e.createdAt >= startOfDay(Date.now()) && !e.sample).length;
-  const greeting = useMemo(() => greetingFor(Date.now(), todayCount), [todayCount]);
+  // A plan that's already happened, that Poga wants to ask you about.
+  const pendingFollowUp = useMemo(() => planToFollowUp(plans), [plans, entries.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const followUpLine = useMemo(() => (pendingFollowUp ? followUpQuestion(pendingFollowUp) : null), [pendingFollowUp?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const greeting = useMemo(() => followUpLine ?? greetingFor(Date.now(), todayCount), [todayCount, followUpLine]);
 
   // What you're saying right now (spoken or typed).
   const current = phase === 'typing' ? typed : voice.transcript;
@@ -85,6 +104,11 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
       if (needsCrisisSupport(current)) {
         setMood('caring');
         setLiveMood([]);
+        return;
+      }
+      const face = liveFace(current);
+      if (face) {
+        setMood(face);
         return;
       }
       const reading = detectEmotions(current);
@@ -220,16 +244,70 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
 
     const startedAt = Date.now();
     const reading = detectEmotions(clean);
-    const local = buildPogaResponse(clean, reading, entries);
+    const roughFeeling = reading.top.find((id) => EMOTIONS[id].valence < 0) ?? reading.primary;
+    const followPlan = pendingFollowUp;
+    let local = buildPogaResponse(clean, reading, entries);
+    let localPlans: FoundPlan[] = [];
+    if (!local.crisis) {
+      const chat = smallTalk(clean, entries, plans);
+      if (chat) local = chat;
+      else if (followPlan) {
+        const f = followUpReply(followPlan, clean, reading);
+        local = { ...local, line: f.line, pattern: undefined, ideas: [], followUp: { planId: followPlan.id, outcome: f.outcome } };
+      } else {
+        localPlans = findPlans(clean);
+      }
+    }
     // Ask the cloud brain if it's set up; otherwise use Poga's on-phone brain.
     // Crisis replies always come from the phone so they're instant and reliable.
-    const cloud = local.crisis ? Promise.resolve(null) : askCloud(clean, entries);
+    const cloud = local.crisis ? Promise.resolve(null) : askCloud(clean, entries, plans, followPlan);
 
     cloud.then(async (fromCloud) => {
       // a short pause so Poga looks like it's thinking, even when it's instant
       const wait = 700 - (Date.now() - startedAt);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      const reply = fromCloud && !local.crisis ? { ...fromCloud, crisis: fromCloud.crisis } : local;
+      const reply: PogaResponse = fromCloud && !local.crisis ? { ...fromCloud, crisis: fromCloud.crisis } : { ...local };
+
+      // Plans you mentioned ("exam tomorrow at 9").
+      const found: FoundPlan[] = fromCloud
+        ? fromCloud.cloudPlans.map((p) => ({ title: p.title.trim(), ...fromDateAndTime(p.date, p.time) }))
+        : localPlans;
+      const known = new Set(plans.filter((p) => p.status === 'open').map((p) => p.title.toLowerCase()));
+      const newPlans: Plan[] = found
+        .filter((f) => !known.has(f.title.toLowerCase()))
+        .map((f) => ({
+          id: makeId(),
+          title: f.title,
+          when: f.when,
+          allDay: f.allDay,
+          createdAt: Date.now(),
+          feelingBefore: roughFeeling,
+          status: 'open',
+          remind: false,
+          followedUp: false,
+        }));
+      if (newPlans.length) {
+        addPlans(newPlans);
+        if (!fromCloud) {
+          const names = newPlans.map((p) => thePlan(p.title));
+          reply.planNote = `i've put ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]} on your plans. want a reminder?`;
+        }
+      }
+      setNotedPlans(newPlans);
+      setRemindersOn(false);
+
+      // You told Poga how a plan went.
+      if (reply.followUp) {
+        const { planId, outcome } = reply.followUp;
+        const plan = plans.find((p) => p.id === planId);
+        updatePlan(planId, {
+          followedUp: true,
+          status: outcome === 'missed' ? 'missed' : outcome === 'done' ? 'done' : 'open',
+          feelingAfter: reading.primary,
+        });
+        if (plan && outcome !== 'unclear') cancelReminders(plan);
+      }
+
       const entry: JournalEntry = {
         id: makeId(),
         createdAt: Date.now(),
@@ -245,13 +323,18 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         pogaIdeas: reply.ideas,
         crisis: reply.crisis,
       };
-      addEntry(entry);
-      setSavedEntry(entry);
+      // Just saying hi isn't a journal entry.
+      if (!reply.smallTalk || reply.crisis) {
+        addEntry(entry);
+        setSavedEntry(entry);
+      } else {
+        setSavedEntry(null);
+      }
       setResponse(reply);
       setPhase('responding');
 
       const rough = reading.top.find((id) => EMOTIONS[id].valence < 0);
-      setMood(reply.crisis ? 'caring' : (rough ?? reading.primary));
+      setMood(reply.crisis ? 'caring' : (reply.face ?? (reply.smallTalk ? 'happy' : (rough ?? reading.primary))));
       setBounceKey((k) => k + 1);
 
       if (reply.crisis) {
@@ -272,6 +355,20 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     });
   }
 
+  async function turnOnReminders() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const ok = await askForNotifications();
+    if (!ok) {
+      setRemindersOn(false);
+      return;
+    }
+    for (const p of notedPlans) {
+      const ids = await scheduleReminders(p);
+      updatePlan(p.id, { remind: true, notificationIds: ids });
+    }
+    setRemindersOn(true);
+  }
+
   function toggleSound() {
     if (soundOn && talking) {
       stopSpeaking();
@@ -282,7 +379,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
 
   // Keep Poga's last answer on screen while it waits for you to talk again.
   const showReply = !!response && (phase === 'responding' || (phase === 'listening' && !voice.transcript));
-  const pogaSize = Math.min(width * 0.5, phase === 'typing' ? 150 : showReply ? 118 : 215, height * 0.26);
+  const pogaSize = Math.min(width * 0.6, phase === 'typing' ? 160 : showReply ? 130 : 250, height * 0.3);
   const tint = colorForMood(mood);
   const dateLabel = new Date().toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
 
@@ -308,9 +405,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
           {phase === 'idle' && (
             <Animated.View key="idle" entering={FadeIn.duration(500)} style={{ alignItems: 'center' }}>
               <Text style={styles.pogaLine}>{greeting}</Text>
-              <Text style={styles.hint}>
+              {!followUpLine && <Text style={styles.hint}>
                 {voice.available ? "tap the mic and just talk. i'll remember it for you." : 'tap the mic and talk to me. i’ll remember it for you.'}
-              </Text>
+              </Text>}
             </Animated.View>
           )}
 
@@ -342,6 +439,34 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
               <Animated.Text entering={FadeInDown.duration(500)} style={[styles.pogaLine, styles.replyLine]}>
                 {response.line}
               </Animated.Text>
+              {response.planNote && (
+                <Animated.Text entering={FadeInDown.delay(150).duration(500)} style={styles.planNote}>
+                  {response.planNote}
+                </Animated.Text>
+              )}
+
+              {notedPlans.length > 0 && (
+                <Animated.View entering={FadeInDown.delay(250).duration(500)}>
+                  <GlassCard style={styles.insightCard}>
+                    <Text style={styles.cardLabel}>added to your plans</Text>
+                    {notedPlans.map((p) => (
+                      <View key={p.id} style={styles.planRow}>
+                        <View style={[styles.ideaDot, { backgroundColor: colors.accent }]} />
+                        <Text style={styles.ideaText}>
+                          {p.title} <Text style={styles.planWhen}>· {whenLabel(p)}</Text>
+                        </Text>
+                      </View>
+                    ))}
+                    {remindersOn ? (
+                      <Text style={styles.remindDone}>reminders on. i'll check in after, too.</Text>
+                    ) : (
+                      <Pressable onPress={turnOnReminders} style={styles.remindBtn} accessibilityRole="button">
+                        <Text style={styles.remindBtnText}>remind me</Text>
+                      </Pressable>
+                    )}
+                  </GlassCard>
+                </Animated.View>
+              )}
 
               {response.crisis && (
                 <Animated.View entering={FadeInDown.delay(250).duration(500)}>
@@ -543,6 +668,12 @@ const styles = StyleSheet.create({
   replyLine: { fontSize: 22, lineHeight: 29 },
   hint: { color: colors.subtleText, fontFamily: fonts.body, fontSize: 14.5, lineHeight: 21, textAlign: 'center', marginTop: 10, maxWidth: 280 },
   listeningLabel: { color: colors.lilac, fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 10 },
+  planNote: { color: colors.subtleText, fontFamily: fonts.displayItalic, fontSize: 17, lineHeight: 24, textAlign: 'center', marginTop: -4, marginBottom: 10 },
+  planRow: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', marginTop: 8 },
+  planWhen: { color: colors.subtleText, fontFamily: fonts.body },
+  remindBtn: { marginTop: 14, alignSelf: 'flex-start', backgroundColor: colors.accent, borderRadius: radius.pill, paddingVertical: 9, paddingHorizontal: 18 },
+  remindBtnText: { color: '#1E1236', fontFamily: fonts.bodyBold, fontSize: 14 },
+  remindDone: { marginTop: 12, color: colors.lilac, fontFamily: fonts.bodyMedium, fontSize: 13.5 },
   liveText: { color: colors.text, opacity: 0.78, fontFamily: fonts.displayItalic, fontSize: 20, lineHeight: 28, textAlign: 'center' },
   liveMoods: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', alignItems: 'center', marginTop: 14 },
   soundsLike: { color: colors.faintText, fontFamily: fonts.body, fontSize: 12.5, marginRight: 2 },

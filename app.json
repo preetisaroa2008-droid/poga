@@ -43,7 +43,8 @@
           "microphonePermission": "Poga listens when you tap the mic, so you can talk instead of type.",
           "speechRecognitionPermission": "Poga turns what you say into words for your journal, right on your phone."
         }
-      ]
+      ],
+      "expo-notifications"
     ]
   }
 }

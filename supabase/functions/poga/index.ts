@@ -30,6 +30,25 @@ What you know:
 - You get a summary of their recent journal entries (dates, times, feelings, topics). Use it like a friend with a great memory: if a feeling keeps coming back, say so with real numbers and times (for example "that's the fourth drained afternoon this week, and it's always after uni").
 - If they have fewer than 3 past entries, say honestly that you'd normally look back for patterns but you've only just met, so you don't have their patterns yet.
 
+How you remember:
+- Their journal includes what you (Poga) said back each time. Treat it as your shared memory: bring up specific things they told you before when it fits ("wait, is this the same group project from tuesday?"). Never make up memories that aren't there.
+- You also get their open plans (exams, shifts, appointments, to-dos they mentioned). Mention one when it's relevant ("and you've still got that dentist thing tomorrow").
+
+Small talk:
+- If they're just saying hi, joking, thanking you or asking how you are, answer briefly and playfully, like a friend. Set small_talk true, pattern "" and ideas [].
+- When they ask how you are or what you've been up to, give a fresh, cute answer every time about your little life as a glowing blob in their phone (for example floating around, sorting their memories, counting the stars on the screen, practising your nod). Never repeat the same answer twice. Then turn it back to them.
+
+Plans and to-dos:
+- If they mention something with a time or a deadline (an exam, a shift, an appointment, "I have to finish my essay by friday"), add it to plans with a short title (2 to 5 words, like "Biology exam") and the date as YYYY-MM-DD and time as HH:MM (24 hour), worked out from today's date. Use "" for unknown date or time. Don't add plans that are already in their open plans list. Don't add things like "sleep" or "relax".
+- When you add a plan, say so naturally in line (for example "i've put the exam on your plans, want a reminder?").
+
+Following up:
+- If follow_up is given, they're answering your question about how that plan went. Work out if they did it (follow_up_outcome "done"), didn't (missed) or it's unclear. Compare how they felt before (feeling_before) with how they sound now, and say it like a friend ("you were so stressed about it on sunday and now you sound relieved, i'm so happy for you"). If it went badly, be kind and real about it.
+- Otherwise follow_up_outcome is "none".
+
+Your face:
+- face is the expression Poga shows: "hello" when greeting, "laughing" when something is funny, "love" when they're sweet to you, "surprised" for big news, otherwise "none".
+
 What to return:
 - line: your main spoken reaction, 1 to 2 sentences.
 - pattern: what you noticed from their past entries in 1 to 2 sentences, or "" if there's nothing worth saying.
@@ -43,15 +62,30 @@ const SCHEMA = {
     pattern: { type: 'string' },
     ideas: { type: 'array', items: { type: 'string' } },
     crisis: { type: 'boolean' },
+    small_talk: { type: 'boolean' },
+    face: { type: 'string', enum: ['hello', 'laughing', 'love', 'surprised', 'none'] },
+    plans: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { title: { type: 'string' }, date: { type: 'string' }, time: { type: 'string' } },
+        required: ['title', 'date', 'time'],
+        additionalProperties: false,
+      },
+    },
+    follow_up_outcome: { type: 'string', enum: ['done', 'missed', 'unclear', 'none'] },
   },
-  required: ['line', 'pattern', 'ideas', 'crisis'],
+  required: ['line', 'pattern', 'ideas', 'crisis', 'small_talk', 'face', 'plans', 'follow_up_outcome'],
   additionalProperties: false,
 };
 
 type ReplyRequest = {
   text: string;
   now: string; // the user's local date and time, e.g. "Sunday 29 Nov, 1:05pm"
-  history: { when: string; said: string; feelings: string[]; topics: string[] }[];
+  today?: string; // the user's local date, e.g. "2026-11-29"
+  history: { when: string; said: string; feelings: string[]; topics: string[]; poga?: string }[];
+  plans?: { title: string; when: string; feeling_when_mentioned: string }[];
+  follow_up?: { title: string; when: string; feeling_before: string } | null;
 };
 
 const cors = {
@@ -92,8 +126,18 @@ Deno.serve(async (req) => {
 
     const history = (body.history ?? []).slice(0, 25);
     const journal = history.length
-      ? history.map((h) => `- ${h.when}: felt ${h.feelings.join(', ') || 'neutral'}${h.topics.length ? `; about ${h.topics.join(', ')}` : ''}. said: "${h.said.slice(0, 220)}"`).join('\n')
+      ? history
+          .map(
+            (h) =>
+              `- ${h.when}: felt ${h.feelings.join(', ') || 'neutral'}${h.topics.length ? `; about ${h.topics.join(', ')}` : ''}. they said: "${h.said.slice(0, 220)}"${h.poga ? ` / you said: "${h.poga.slice(0, 160)}"` : ''}`,
+          )
+          .join('\n')
       : '(no past entries yet, you have only just met)';
+    const plans = (body.plans ?? []).slice(0, 15);
+    const planText = plans.length ? plans.map((p) => `- ${p.title} (${p.when}; they felt ${p.feeling_when_mentioned} when they mentioned it)`).join('\n') : '(none)';
+    const followUp = body.follow_up
+      ? `\n\nYou just asked them how "${body.follow_up.title}" (${body.follow_up.when}) went. Before it they felt ${body.follow_up.feeling_before}. This is their answer.`
+      : '';
 
     try {
       const response = await anthropic.messages.create({
@@ -104,7 +148,7 @@ Deno.serve(async (req) => {
         messages: [
           {
             role: 'user',
-            content: `It is ${body.now}. They have ${history.length} past journal entries.\n\nTheir recent journal, newest first:\n${journal}\n\nWhat they just said to you:\n"${body.text.slice(0, 4000)}"`,
+            content: `It is ${body.now} (today's date: ${body.today ?? 'unknown'}). They have ${history.length} past journal entries.\n\nTheir recent journal, newest first:\n${journal}\n\nTheir open plans:\n${planText}${followUp}\n\nWhat they just said to you:\n"${body.text.slice(0, 4000)}"`,
           },
         ],
       });

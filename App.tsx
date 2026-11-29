@@ -1,7 +1,8 @@
 // App.tsx
 // The "front door" of Poga. It loads the fonts and your saved journal,
 // draws the night sky, and switches between the three tabs:
-// Talk (speak to Poga), Journal (look back) and Moods (your patterns).
+// Talk (speak to Poga), Plans (things you mentioned), Journal (look back)
+// and Moods (your patterns).
 
 // Each font is imported on its own so only the ones we use end up in the app.
 import { Fraunces_400Regular_Italic } from '@expo-google-fonts/fraunces/400Regular_Italic';
@@ -21,8 +22,10 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import NightSky from './src/components/NightSky';
 import TabBar, { Tab } from './src/components/TabBar';
 import { JournalProvider, useJournal } from './src/logic/journal';
+import { PlansProvider } from './src/logic/plans';
 import JournalScreen from './src/screens/JournalScreen';
 import MoodsScreen from './src/screens/MoodsScreen';
+import PlansScreen from './src/screens/PlansScreen';
 import TalkScreen from './src/screens/TalkScreen';
 import WelcomeScreen, { hasSeenWelcome } from './src/screens/WelcomeScreen';
 
@@ -42,11 +45,13 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <JournalProvider>
+        <PlansProvider>
         <View style={{ flex: 1, backgroundColor: '#0B0920' }}>
           <NightSky />
           {fontsLoaded && <Screens />}
         </View>
         <StatusBar style="light" />
+        </PlansProvider>
       </JournalProvider>
     </SafeAreaProvider>
   );
@@ -75,6 +80,11 @@ function Screens() {
       <View style={{ flex: 1, display: tab === 'talk' ? 'flex' : 'none', paddingBottom: 64 + Math.max(insets.bottom, 12) }}>
         <TalkScreen onOpenJournal={() => setTab('journal')} />
       </View>
+      {tab === 'plans' && (
+        <Animated.View entering={FadeIn.duration(250)} style={{ flex: 1 }}>
+          <PlansScreen onTalk={() => setTab('talk')} />
+        </Animated.View>
+      )}
       {tab === 'journal' && (
         <Animated.View entering={FadeIn.duration(250)} style={{ flex: 1 }}>
           <JournalScreen onTalk={() => setTab('talk')} />

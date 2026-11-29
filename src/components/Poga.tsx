@@ -27,8 +27,9 @@ import Animated, {
 import Svg, { Circle, Defs, Ellipse, G, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 
 import { EMOTIONS, EmotionId } from '../logic/emotions';
+import type { PogaFace } from '../logic/pogaVoice';
 
-export type PogaMood = EmotionId | 'idle' | 'listening' | 'thinking' | 'caring';
+export type PogaMood = EmotionId | PogaFace | 'idle' | 'listening' | 'thinking' | 'caring';
 
 type Face = {
   eyeOpen: number; // 0 closed ... 1 normal ... 1.3 wide
@@ -65,6 +66,10 @@ const FACES: Record<PogaMood, Partial<Face>> = {
   lonely: { eyeOpen: 0.72, browTilt: 0.8, browOpacity: 0.85, mouthCurve: -0.5, mouthWidth: 10, blush: 0.15, lookX: -3, lookY: 3, squash: 0.97 },
   anxious: { eyeOpen: 1.18, browTilt: 0.8, browY: -2, browOpacity: 1, mouthCurve: -0.35, mouthOpen: 0.25, mouthWidth: 12, blush: 0.2 },
   angry: { eyeOpen: 0.72, browTilt: -1, browY: 1, browOpacity: 1, mouthCurve: -0.65, mouthOpen: 0.15, mouthWidth: 14, blush: 0, squash: 0.98 },
+  hello: { eyeSmile: 1, mouthCurve: 1, mouthOpen: 0.7, mouthWidth: 18, blush: 0.8, browY: -3, browOpacity: 0.5, squash: 1.04 },
+  laughing: { eyeSmile: 1, mouthCurve: 1, mouthOpen: 1, mouthWidth: 21, blush: 0.95, browY: -2, browOpacity: 0.45, squash: 1.03 },
+  love: { eyeSmile: 0.9, mouthCurve: 0.9, mouthOpen: 0.2, mouthWidth: 13, blush: 1, lookY: 1 },
+  surprised: { eyeOpen: 1.38, browY: -5, browTilt: 0.15, browOpacity: 0.9, mouthCurve: 0, mouthOpen: 0.95, mouthWidth: 9, blush: 0.4, squash: 1.07 },
 };
 
 // How Poga floats around in each mood: [height in px, time for one float].
@@ -83,6 +88,10 @@ const MOTION: Record<PogaMood, { amp: number; dur: number; wobble: number; wobbl
   lonely: { amp: 2.5, dur: 2800, wobble: 1.5, wobbleDur: 3200 },
   anxious: { amp: 3, dur: 700, wobble: 2.2, wobbleDur: 110 },
   angry: { amp: 3, dur: 500, wobble: 1.6, wobbleDur: 90 },
+  hello: { amp: 10, dur: 600, wobble: 6, wobbleDur: 380 },
+  laughing: { amp: 7, dur: 220, wobble: 4, wobbleDur: 160 },
+  love: { amp: 6, dur: 1600, wobble: 3, wobbleDur: 1400 },
+  surprised: { amp: 4, dur: 900, wobble: 1, wobbleDur: 1800 },
 };
 
 // Which way Poga tilts its head in each mood (degrees). A tilted head reads
@@ -96,16 +105,22 @@ const TILT: Partial<Record<PogaMood, number>> = {
   lonely: -7,
   grateful: -4,
   calm: 3,
+  hello: -8,
+  love: 6,
 };
 
 // Moods where Poga is relaxed enough to look around and fidget.
-const RESTLESS = new Set<PogaMood>(['idle', 'neutral', 'listening', 'calm', 'happy', 'grateful', 'caring']);
+const RESTLESS = new Set<PogaMood>(['idle', 'neutral', 'listening', 'calm', 'happy', 'grateful', 'caring', 'love']);
 
 const MOOD_COLORS: Partial<Record<PogaMood, string>> = {
   idle: '#B8A6FF',
   listening: '#B8A6FF',
   thinking: '#A9B6FF',
   caring: '#F2B8D8',
+  hello: '#FFD27A',
+  laughing: '#FFD27A',
+  love: '#FF9EC4',
+  surprised: '#8FE3FF',
 };
 
 export function colorForMood(mood: PogaMood): string {
@@ -182,7 +197,17 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
     bodyColor.value = withTiming(color, { duration: 700 });
     tilt.value = withSpring(TILT[mood] ?? 0, { damping: 12, stiffness: 90 });
     // a little squish whenever the feeling changes, so you notice it
-    pop.value = withSequence(withTiming(0.93, { duration: 110 }), withSpring(1, { damping: 7, stiffness: 220 }));
+    if (mood === 'hello') {
+      // two happy hops, like a wave
+      pop.value = withSequence(
+        withSpring(1.12, { damping: 5, stiffness: 300 }), withSpring(0.96, { damping: 8, stiffness: 300 }),
+        withSpring(1.1, { damping: 5, stiffness: 300 }), withSpring(1, { damping: 9, stiffness: 180 }),
+      );
+    } else if (mood === 'surprised') {
+      pop.value = withSequence(withSpring(1.15, { damping: 4, stiffness: 400 }), withSpring(1, { damping: 10, stiffness: 160 }));
+    } else {
+      pop.value = withSequence(withTiming(0.93, { duration: 110 }), withSpring(1, { damping: 7, stiffness: 220 }));
+    }
 
     const m = MOTION[mood];
     float.value = withRepeat(withTiming(-m.amp, { duration: m.dur, easing: Easing.inOut(Easing.sin) }), -1, true);
@@ -531,6 +556,30 @@ function Extras({ mood, size }: { mood: PogaMood; size: number }) {
           {mood === 'excited' && <Twinkle style={at(-10, 150)} size={14 * s} delay={200} />}
         </Animated.View>
       );
+    case 'hello':
+    case 'laughing':
+      return (
+        <Animated.View key={mood} entering={FadeIn} exiting={FadeOut} style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Twinkle style={at(-25, 0)} size={20 * s} delay={0} />
+          <Twinkle style={at(220, -20)} size={18 * s} delay={250} />
+          <Twinkle style={at(230, 120)} size={12 * s} delay={500} />
+          <Twinkle style={at(-20, 140)} size={13 * s} delay={700} />
+        </Animated.View>
+      );
+    case 'love':
+      return (
+        <Animated.View key={mood} entering={FadeIn} exiting={FadeOut} style={StyleSheet.absoluteFill} pointerEvents="none">
+          <FloatUp style={at(205, 10)} delay={0}><Heart size={22 * s} /></FloatUp>
+          <FloatUp style={at(-20, 30)} delay={600}><Heart size={18 * s} /></FloatUp>
+          <FloatUp style={at(190, 90)} delay={1200}><Heart size={14 * s} /></FloatUp>
+        </Animated.View>
+      );
+    case 'surprised':
+      return (
+        <Animated.View key={mood} entering={FadeIn} exiting={FadeOut} style={[at(200, -35)]} pointerEvents="none">
+          <Exclaim size={34 * s} />
+        </Animated.View>
+      );
     case 'grateful':
       return (
         <Animated.View key={mood} entering={FadeIn} exiting={FadeOut} style={StyleSheet.absoluteFill} pointerEvents="none">
@@ -604,6 +653,15 @@ function FloatUp({ style, delay, children, drift = 0 }: { style: object; delay: 
     transform: [{ translateY: -v.value * 50 }, { translateX: v.value * drift }, { scale: 0.7 + v.value * 0.4 }],
   }));
   return <Animated.View style={[style, anim]}>{children}</Animated.View>;
+}
+
+function Exclaim({ size }: { size: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M12 3v11" stroke="#FFF4C7" strokeWidth={3.4} strokeLinecap="round" />
+      <Circle cx="12" cy="20" r="2" fill="#FFF4C7" />
+    </Svg>
+  );
 }
 
 function Heart({ size }: { size: number }) {

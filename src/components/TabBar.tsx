@@ -1,5 +1,5 @@
 // TabBar.tsx
-// The floating frosted bar at the bottom: Talk, Journal, Moods.
+// The floating frosted bar at the bottom: Talk, Plans, Journal, Moods.
 
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
@@ -7,12 +7,13 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, fonts } from '../theme';
-import { JournalTabIcon, MoodsTabIcon, TalkTabIcon } from './Icons';
+import { JournalTabIcon, MoodsTabIcon, PlansTabIcon, TalkTabIcon } from './Icons';
 
-export type Tab = 'talk' | 'journal' | 'moods';
+export type Tab = 'talk' | 'plans' | 'journal' | 'moods';
 
 const TABS: { id: Tab; label: string; Icon: typeof TalkTabIcon }[] = [
   { id: 'talk', label: 'Talk', Icon: TalkTabIcon },
+  { id: 'plans', label: 'Plans', Icon: PlansTabIcon },
   { id: 'journal', label: 'Journal', Icon: JournalTabIcon },
   { id: 'moods', label: 'Moods', Icon: MoodsTabIcon },
 ];

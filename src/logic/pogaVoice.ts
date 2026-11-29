@@ -11,6 +11,7 @@
 
 import { EMOTIONS, EmotionId, EmotionReading, TOPIC_LABELS, TopicId } from './emotions';
 import { JournalEntry } from './journal';
+import { Plan, whenLabel } from './plans';
 import { CRISIS_REPLY, needsCrisisSupport } from './safety';
 
 export type PogaResponse = {
@@ -19,7 +20,13 @@ export type PogaResponse = {
   ideas: string[]; // a few things you could do
   crisis: boolean; // true = show helplines
   isNewFriend: boolean; // true = not enough history for patterns yet
+  face?: PogaFace; // a special expression for Poga (waving hello, laughing...)
+  smallTalk?: boolean; // just chatting ("hi poga"), not saved to the journal
+  planNote?: string; // "i've put your exam on your plans"
+  followUp?: { planId: string; outcome: 'done' | 'missed' | 'unclear' };
 };
+
+export type PogaFace = 'hello' | 'laughing' | 'love' | 'surprised';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -280,9 +287,154 @@ export function buildPogaResponse(text: string, reading: EmotionReading, history
   return { line: opener, pattern, ideas, crisis: false, isNewFriend };
 }
 
+// ---------------------------------------------------------------------------
+// Small talk: "hi poga", "how are you?", "haha". Poga answers like a friend,
+// and never quite the same way twice.
+// ---------------------------------------------------------------------------
+const recentlySaid: string[] = [];
+function fresh(list: string[]): string {
+  const options = list.filter((l) => !recentlySaid.includes(l));
+  const line = pick(options.length ? options : list);
+  recentlySaid.push(line);
+  if (recentlySaid.length > 12) recentlySaid.shift();
+  return line;
+}
+
+const HELLOS = [
+  "hiii! you're here. how's it going?",
+  'hey you! i was literally just thinking about you.',
+  "oh hi! okay, i'm all ears. what's up?",
+  'heyyy. come, tell me everything.',
+  "hello hello! what's the vibe today?",
+  'there you are! how was your day, really?',
+  "yay, it's you. what are we talking about tonight?",
+];
+
+const HOW_AM_I = [
+  'honestly? pretty good. i spent the day sorting your memories by colour. how about you?',
+  'i counted every star on this screen while you were gone. twice. how was your day?',
+  "i'm doing great now that you're here. what's going on with you?",
+  "a little sleepy, not gonna lie. but i perked right up when you opened the app. you?",
+  "i've been practising my nod. it's getting really good. anyway, how are YOU?",
+  'i tried to learn to whistle today, but turns out i have no lips. how are you going?',
+  'living my best little blob life. how is yours going?',
+  "i'm good! i was floating around waiting for you, which is basically my hobby. how are you?",
+  "pretty chill. i had a quiet one. i'd rather hear about your day though.",
+  "i'm good, thanks for asking. most people don't ask the blob. how are you feeling?",
+];
+
+const THANKS = [
+  "aw, stop. that's what i'm here for.",
+  "anytime. seriously, i've got you.",
+  "you're making me blush. look, i'm literally pink.",
+  'always. you know where to find me.',
+];
+
+const LAUGHS = ["hahaha okay that got me.", "lmao. you're ridiculous, i love it.", "ha! okay, you're funny tonight.", "stop, i'm wobbling from laughing."];
+
+const WHO_AM_I = [
+  "i'm Poga! your little AI friend. you talk, i listen, i remember things for you, and i spot your patterns. i'm not a therapist, just a friend who's always around.",
+  "i'm Poga, the blob who lives in your phone. i keep your journal, remember your plans, and i'm always up for a chat.",
+];
+
+const short = (text: string, words: number) => text.trim().split(/\s+/).length <= words;
+
+export function smallTalk(text: string, history: JournalEntry[], plans: Plan[], now = Date.now()): PogaResponse | null {
+  const t = text.trim().toLowerCase().replace(/[!?.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = { ideas: [] as string[], crisis: false, isNewFriend: history.length < MIN_ENTRIES_FOR_PATTERNS, smallTalk: true };
+
+  if (/^(?:hi+|hey+|hello+|hiya|heya|yo|sup|g'?day|good (?:morning|afternoon|evening|night))(?: (?:there|poga|you|again|bestie|friend))*$/.test(t)) {
+    return { ...base, line: fresh(HELLOS), face: 'hello' };
+  }
+  if (short(t, 12) && /\b(?:how(?:'s| is| are| r| ya)? (?:you|u|poga|ya)\b|how(?:'ve| have) you been|what(?:'s| have) you been up to|how(?:'s| is| has) poga|how was your day|you (?:ok|okay|good|alright))/.test(t)) {
+    const last = history.find((e) => !e.sample && now - e.createdAt < 3 * DAY && e.primary !== 'neutral');
+    if (last && Math.random() < 0.4) {
+      const label = EMOTIONS[last.primary].label;
+      return { ...base, line: `i'm good! but i've been thinking about you feeling ${label} ${relativeDay(last.createdAt, now)}. how are you now?`, face: 'hello' };
+    }
+    return { ...base, line: fresh(HOW_AM_I), face: 'hello' };
+  }
+  if (short(t, 8) && /^(?:thanks|thank you|ty|thx|love you|ily|you're the best|youre the best|you're cute|youre cute)\b/.test(t)) {
+    return { ...base, line: fresh(THANKS), face: 'love' };
+  }
+  if (short(t, 6) && /^(?:ha(?:ha)+|lol+|lmao+|hehe+|😂)/.test(t)) {
+    return { ...base, line: fresh(LAUGHS), face: 'laughing' };
+  }
+  if (short(t, 8) && /\b(?:who|what) are you\b/.test(t)) {
+    return { ...base, line: pick(WHO_AM_I), face: 'hello' };
+  }
+  if (short(t, 12) && /\b(?:what do i have|what have i got|what's on|what is on|my plans|what are my plans|anything on)\b/.test(t)) {
+    const open = plans.filter((p) => p.status === 'open');
+    if (open.length === 0) return { ...base, line: "nothing on your plans right now. a free schedule, love that for you." };
+    const list = open.slice(0, 3).map((p) => `${p.title.toLowerCase()} ${p.when ? whenLabel(p, now).replace(' · ', ' at ') : ''}`.trim());
+    return { ...base, line: `you've got ${list.join(', ')}${open.length > 3 ? `, and ${open.length - 3} more` : ''}. it's all on your plans page.` };
+  }
+  return null;
+}
+
+// Something you'd say that Poga can react to with its face, live, while you
+// talk (before it answers).
+export function liveFace(text: string): PogaFace | null {
+  const t = text.trim().toLowerCase();
+  if (/^(?:hi+|hey+|hello+|hiya|heya|yo)\b/.test(t) && short(t, 4)) return 'hello';
+  if (/\b(?:ha(?:ha)+|lol|lmao|hehe)\b/.test(t)) return 'laughing';
+  if (/\b(?:love you|ily|you're the best|thank you poga|thanks poga)\b/.test(t)) return 'love';
+  if (/\b(?:oh my god|omg|no way|guess what|you won'?t believe)\b/.test(t)) return 'surprised';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Following up on a plan: "how did the exam go?"
+// ---------------------------------------------------------------------------
+// "Exam" -> "the exam"; "Call mum" stays "call mum" (it's something to do).
+const DOING = /^(?:call|finish|buy|submit|study|email|text|book|pay|do|write|clean|go|pick|send|make|get|meet|start|read|apply|prepare|pack|cook|fix|visit|see|ring|reply|hand in|work on|practi[cs]e)\b/i;
+function isTask(title: string): boolean {
+  return DOING.test(title);
+}
+export function thePlan(title: string): string {
+  const t = title.toLowerCase();
+  return isTask(t) || /^(?:my|the|a|an|your)\b/.test(t) ? t : `the ${t}`;
+}
+
+export function followUpQuestion(plan: Plan): string {
+  if (isTask(plan.title)) {
+    const task = plan.title.toLowerCase();
+    return pick([`hey, did you get to ${task}?`, `quick check: did you ${task}? no judgement either way.`]);
+  }
+  const name = thePlan(plan.title);
+  return pick([
+    `hey! wait, how did ${name} go?`,
+    `okay first things first: ${name}. did it happen? how was it?`,
+    `i've been waiting all day. how did ${name} go?`,
+  ]);
+}
+
+export function followUpReply(plan: Plan, text: string, reading: EmotionReading): { line: string; outcome: 'done' | 'missed' | 'unclear' } {
+  const t = text.toLowerCase();
+  const name = thePlan(plan.title);
+  const missed = /\b(?:didn'?t|did not|no(?:pe)?|skipped|missed|couldn'?t|cancel+ed|postponed|bailed|forgot|not yet)\b/.test(t);
+  const done = /\b(?:yes|yeah|yep|yup|went|did it|done|finished|smashed|nailed|aced|it was|it went|got through)\b/.test(t);
+  const outcome = missed ? 'missed' : done || reading.primary !== 'neutral' ? 'done' : 'unclear';
+  const before = EMOTIONS[plan.feelingBefore];
+  const now = EMOTIONS[reading.primary];
+
+  if (outcome === 'missed') {
+    return { outcome, line: pick([`that's okay, it happens. want to give ${name} another go? just tell me when and i'll note it.`, `no stress. ${name} isn't going anywhere. tell me when you'll try again.`]) };
+  }
+  if (before.valence < 0 && now.valence > 0) {
+    return { outcome, line: `wait, i love this. when you told me about ${name} you were ${before.label}, and now you sound ${now.label}. look at you. i'm so happy for you.` };
+  }
+  if (before.valence < 0 && now.valence < 0) {
+    return { outcome, line: `sounds like ${name} was as rough as you thought. but you still showed up, and that counts for a lot.` };
+  }
+  if (now.valence > 0) return { outcome, line: pick([`yesss, ${name}: done. that's so good.`, `love that. ${name} went well, and i'm officially proud of you.`]) };
+  return { outcome, line: `okay, ${name}: done. tick. how are you feeling now that it's over?` };
+}
+
 // The text Poga reads aloud: the reaction, the pattern and the first idea.
 export function spokenVersion(response: PogaResponse): string {
   const parts = [response.line];
+  if (response.planNote) parts.push(response.planNote);
   if (response.pattern) parts.push(response.pattern);
   if (response.ideas[0]) parts.push(response.ideas[0]);
   return parts.join(' ').replace(/[^\p{L}\p{N}\p{P}\s]/gu, '');
