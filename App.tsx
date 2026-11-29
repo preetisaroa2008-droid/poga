@@ -24,6 +24,7 @@ import { JournalProvider, useJournal } from './src/logic/journal';
 import JournalScreen from './src/screens/JournalScreen';
 import MoodsScreen from './src/screens/MoodsScreen';
 import TalkScreen from './src/screens/TalkScreen';
+import WelcomeScreen, { hasSeenWelcome } from './src/screens/WelcomeScreen';
 
 // Keep the splash screen up until the fonts are ready.
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -55,11 +56,18 @@ function Screens() {
   const { loaded } = useJournal();
   const [tab, setTab] = useState<Tab>('talk');
   const insets = useSafeAreaInsets();
+  const [welcomed, setWelcomed] = useState<boolean | null>(null); // null = still checking
 
   useEffect(() => {
-    if (loaded) SplashScreen.hideAsync().catch(() => {});
-  }, [loaded]);
-  if (!loaded) return null;
+    hasSeenWelcome().then(setWelcomed);
+  }, []);
+  useEffect(() => {
+    if (loaded && welcomed !== null) SplashScreen.hideAsync().catch(() => {});
+  }, [loaded, welcomed]);
+  if (!loaded || welcomed === null) return null;
+
+  // First launch: say hi and check they're 18+.
+  if (!welcomed) return <WelcomeScreen onDone={() => setWelcomed(true)} />;
 
   return (
     <View style={{ flex: 1 }}>

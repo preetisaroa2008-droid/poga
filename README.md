@@ -164,12 +164,68 @@ plan has a monthly limit; when it runs out Poga goes back to the iPhone voice.
 
 ---
 
+## Send Poga to testers (TestFlight)
+
+This builds Poga in the cloud (no Xcode needed) and sends it to Apple's
+**TestFlight** app, so strangers can install it from a link. Do the AI brain
+section above first, so testers get real replies.
+
+**Accounts you need**
+
+| Account | Cost | What it's for |
+| --- | --- | --- |
+| Apple Developer Program (developer.apple.com/programs/enroll) | US$99 a year | Lets you put Poga on TestFlight and the App Store. Approval can take 1 to 2 days |
+| Expo (you already have this) | free | Builds the app in the cloud. The free plan has a limited number of builds each month |
+| Claude API key + Supabase | about US$5 credit, Supabase free | Poga's brain (see the section above) |
+
+**Build and upload (Terminal, in the poga folder, one line at a time):**
+1. `npm install -g eas-cli` installs Expo's build tool on your Mac. It ends
+   with something like "added 400 packages". If it says "permission denied",
+   run `sudo npm install -g eas-cli` and type your Mac password.
+2. `eas login`, then sign in with your Expo account.
+3. `eas init` links this folder to your Expo account. Say **yes** when it asks
+   to create a project. It adds a project id to `app.json`, which is normal.
+4. Tell the cloud build where Poga's brain is. These are the same two values as
+   your `.env.local`. They're needed because `.env.local` never leaves your Mac:
+   ```
+   eas env:create --environment production --visibility plaintext --name EXPO_PUBLIC_POGA_URL --value "https://YOUR-PROJECT.supabase.co/functions/v1/poga"
+   eas env:create --environment production --visibility plaintext --name EXPO_PUBLIC_POGA_KEY --value "paste-the-anon-public-key-here"
+   ```
+   Each one prints "Created a new environment variable".
+5. `eas build --platform ios --profile production` builds Poga in Expo's cloud.
+   - It asks you to log in to your Apple account. Say **yes**.
+   - When it asks whether to let Expo handle certificates and provisioning, say **yes** to each.
+   - The build takes about 15 to 30 minutes. You can close Terminal, and the
+     link it prints shows the progress. At the end it says "Build finished".
+6. `eas submit --platform ios --latest` uploads that build to Apple. The first
+   time it offers to create the app in App Store Connect. Say **yes**. When it
+   finishes, Apple takes about 10 to 30 minutes to process the build.
+
+**Invite testers:**
+7. Go to **appstoreconnect.apple.com → Apps → Poga → TestFlight**.
+8. Under **External Testing**, click **+**, name the group `Beta testers`, and add your build.
+9. Fill in **Test Information**:
+   - What to test, for example: "Talk to Poga at the end of your day for a week."
+   - A feedback email.
+   - A privacy policy link, if Apple asks for one.
+10. Click **Submit for Review**. Apple's beta review usually takes about a day.
+11. Once it's approved, turn on **Public Link** and copy it. Only send it to
+    people who passed your screener form. Testers install the free **TestFlight**
+    app, open your link, and tap **Install**. In TestFlight they can take a
+    screenshot to send you feedback.
+
+**New version later:** run steps 5 and 6 again. Testers get the update in TestFlight.
+
+---
+
 ## Where things live
 
 | File | What it does |
 | --- | --- |
 | `App.tsx` | The front door: loads fonts and your journal, switches tabs. |
 | `src/screens/TalkScreen.tsx` | Talking to Poga. |
+| `src/screens/WelcomeScreen.tsx` | The first-launch hello and 18+ check. |
+| `eas.json` | Settings for cloud builds and TestFlight. |
 | `src/screens/JournalScreen.tsx` | The journal timeline and entry details. |
 | `src/screens/MoodsScreen.tsx` | Mood charts and Poga's weekly take. |
 | `src/components/Poga.tsx` | The animated Poga character and all its faces. |
