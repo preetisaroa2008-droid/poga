@@ -300,7 +300,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
 
         {/* Poga */}
         <View style={styles.pogaArea}>
-          <Poga mood={mood} size={pogaSize} level={voice.level} talking={talking} bounceKey={bounceKey} />
+          <Poga mood={mood} size={pogaSize} level={voice.level} talking={talking} bounceKey={bounceKey} nodding={phase === 'listening' && !!voice.transcript} />
         </View>
 
         {/* what Poga says / what Poga hears */}
@@ -317,9 +317,10 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
           {phase === 'listening' && !showReply && (
             <Animated.View key="listen" entering={FadeIn} style={{ alignItems: 'center', width: '100%' }}>
               <Text style={styles.listeningLabel}>poga is listening</Text>
-              <Text style={styles.liveText} numberOfLines={4}>
-                {voice.transcript ? tail(voice.transcript, 170) : 'go on…'}
-              </Text>
+              {/* Your words stay hidden here: they're saved to the journal behind the scenes. */}
+              <Animated.Text key={reactionFor(liveMood, !!voice.transcript)} entering={FadeIn.duration(300)} style={styles.liveText}>
+                {reactionFor(liveMood, !!voice.transcript)}
+              </Animated.Text>
               <LiveMoods ids={liveMood} />
             </Animated.View>
           )}
@@ -450,8 +451,23 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   );
 }
 
-function tail(text: string, max: number): string {
-  return text.length > max ? '…' + text.slice(text.length - max) : text;
+// Poga's little reaction while you talk, instead of showing your words.
+const REACTIONS: Partial<Record<EmotionId, string>> = {
+  tired: 'oof…',
+  sad: 'oh no…',
+  lonely: 'aw, come here…',
+  anxious: "hey, i'm here…",
+  angry: 'wait, what?!',
+  happy: 'ooh!',
+  excited: 'no way!!',
+  grateful: 'aww',
+  calm: 'mm, nice',
+};
+
+function reactionFor(ids: EmotionId[], heardSomething: boolean): string {
+  if (!heardSomething) return 'go on…';
+  const rough = ids.find((id) => EMOTIONS[id].valence < 0);
+  return REACTIONS[rough ?? ids[0]] ?? 'mm-hm…';
 }
 
 function LiveMoods({ ids }: { ids: EmotionId[] }) {

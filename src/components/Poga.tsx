@@ -7,7 +7,8 @@
 // and is drawn with react-native-svg. Both work in Expo Go.
 
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -84,6 +85,22 @@ const MOTION: Record<PogaMood, { amp: number; dur: number; wobble: number; wobbl
   angry: { amp: 3, dur: 500, wobble: 1.6, wobbleDur: 90 },
 };
 
+// Which way Poga tilts its head in each mood (degrees). A tilted head reads
+// as curious, caring or sad much more clearly than the face alone.
+const TILT: Partial<Record<PogaMood, number>> = {
+  listening: -6,
+  thinking: 9,
+  caring: 7,
+  tired: 8,
+  sad: 6,
+  lonely: -7,
+  grateful: -4,
+  calm: 3,
+};
+
+// Moods where Poga is relaxed enough to look around and fidget.
+const RESTLESS = new Set<PogaMood>(['idle', 'neutral', 'listening', 'calm', 'happy', 'grateful', 'caring']);
+
 const MOOD_COLORS: Partial<Record<PogaMood, string>> = {
   idle: '#B8A6FF',
   listening: '#B8A6FF',
@@ -111,9 +128,13 @@ type Props = {
   talking?: boolean;
   /** change this number to make Poga do a happy little jump */
   bounceKey?: number;
+  /** true while you're talking: Poga nods along now and then */
+  nodding?: boolean;
+  /** tap Poga to make it giggle (default true) */
+  tappable?: boolean;
 };
 
-export default function Poga({ mood, size = 220, level, talking = false, bounceKey = 0 }: Props) {
+export default function Poga({ mood, size = 220, level, talking = false, bounceKey = 0, nodding = false, tappable = true }: Props) {
   const face = { ...BASE, ...FACES[mood] };
   const color = colorForMood(mood);
 
@@ -137,6 +158,12 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
   const wobble = useSharedValue(0);
   const pop = useSharedValue(1);
   const talk = useSharedValue(0);
+  const tilt = useSharedValue(TILT[mood] ?? 0);
+  const glanceX = useSharedValue(0); // quick looks around, on top of the mood's gaze
+  const glanceY = useSharedValue(0);
+  const browLift = useSharedValue(0); // a curious eyebrow raise
+  const nod = useSharedValue(0);
+  const giggle = useSharedValue(0); // 0..1, when you tap Poga
 
   // Move every part towards the new mood's face.
   useEffect(() => {
@@ -153,6 +180,9 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
     lookY.value = withSpring(face.lookY, SPRING);
     squash.value = withSpring(face.squash, SPRING);
     bodyColor.value = withTiming(color, { duration: 700 });
+    tilt.value = withSpring(TILT[mood] ?? 0, { damping: 12, stiffness: 90 });
+    // a little squish whenever the feeling changes, so you notice it
+    pop.value = withSequence(withTiming(0.93, { duration: 110 }), withSpring(1, { damping: 7, stiffness: 220 }));
 
     const m = MOTION[mood];
     float.value = withRepeat(withTiming(-m.amp, { duration: m.dur, easing: Easing.inOut(Easing.sin) }), -1, true);
@@ -173,6 +203,68 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
     timer = setTimeout(loop, 1500);
     return () => clearTimeout(timer);
   }, [blink]);
+
+  // Little bits of life: looking around, raising an eyebrow, a tiny hop.
+  useEffect(() => {
+    if (!RESTLESS.has(mood) || talking) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const act = () => {
+      const r = Math.random();
+      if (r < 0.45) {
+        // glance somewhere, then look back
+        const gx = (Math.random() * 2 - 1) * 5;
+        const gy = (Math.random() * 2 - 1) * 3;
+        glanceX.value = withSequence(withSpring(gx, SPRING), withDelay(700 + Math.random() * 900, withSpring(0, SPRING)));
+        glanceY.value = withSequence(withSpring(gy, SPRING), withDelay(700 + Math.random() * 900, withSpring(0, SPRING)));
+      } else if (r < 0.65) {
+        // curious eyebrow raise with a head tilt
+        browLift.value = withSequence(withSpring(1, SPRING), withDelay(900, withSpring(0, SPRING)));
+        const base = TILT[mood] ?? 0;
+        tilt.value = withSequence(withSpring(base + (Math.random() < 0.5 ? -8 : 8), SPRING), withDelay(900, withSpring(base, SPRING)));
+      } else if (r < 0.8) {
+        // double blink
+        blink.value = withSequence(
+          withTiming(0.08, { duration: 60 }), withTiming(1, { duration: 90 }),
+          withTiming(0.08, { duration: 60 }), withTiming(1, { duration: 110 }),
+        );
+      } else {
+        // tiny happy hop
+        pop.value = withSequence(withSpring(1.07, { damping: 6, stiffness: 300 }), withSpring(1, { damping: 9, stiffness: 180 }));
+      }
+      timer = setTimeout(act, 2200 + Math.random() * 2600);
+    };
+    timer = setTimeout(act, 1200 + Math.random() * 1500);
+    return () => clearTimeout(timer);
+  }, [mood, talking, glanceX, glanceY, browLift, tilt, blink, pop]);
+
+  // Nod along while you talk, like someone who's really listening.
+  useEffect(() => {
+    if (!nodding) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = () => {
+      nod.value = withSequence(
+        withTiming(5, { duration: 160, easing: Easing.out(Easing.quad) }),
+        withTiming(0, { duration: 220 }),
+        withTiming(3.5, { duration: 150 }),
+        withTiming(0, { duration: 240 }),
+      );
+      timer = setTimeout(loop, 1800 + Math.random() * 1800);
+    };
+    timer = setTimeout(loop, 900);
+    return () => clearTimeout(timer);
+  }, [nodding, nod]);
+
+  // Tap Poga: it squishes and giggles.
+  const onTap = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    giggle.value = withSequence(withTiming(1, { duration: 120 }), withDelay(900, withTiming(0, { duration: 300 })));
+    pop.value = withSequence(withTiming(0.86, { duration: 90 }), withSpring(1.08, { damping: 5, stiffness: 260 }), withSpring(1, { damping: 10, stiffness: 160 }));
+    wobble.value = withSequence(
+      withTiming(-7, { duration: 80 }), withTiming(7, { duration: 110 }), withTiming(-4, { duration: 100 }),
+      withTiming(0, { duration: 120 }),
+      withRepeat(withTiming(MOTION[mood].wobble, { duration: MOTION[mood].wobbleDur, easing: Easing.inOut(Easing.sin) }), -1, true),
+    );
+  };
 
   // Little jump when Poga reacts.
   useEffect(() => {
@@ -200,8 +292,8 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
     const s = pop.value * (1 + voice * 0.07);
     return {
       transform: [
-        { translateY: float.value },
-        { rotate: `${wobble.value}deg` },
+        { translateY: float.value + nod.value },
+        { rotate: `${wobble.value + tilt.value}deg` },
         { scaleX: s * (2 - squash.value) },
         { scaleY: s * squash.value },
       ],
@@ -218,36 +310,36 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
   const eye = (cx: number) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useAnimatedProps(() => ({
-      cx: cx + lookX.value,
-      cy: 44 + lookY.value,
-      ry: Math.max(0.4, 8 * eyeOpen.value * blink.value),
-      opacity: 1 - eyeSmile.value,
+      cx: cx + lookX.value + glanceX.value,
+      cy: 44 + lookY.value + glanceY.value,
+      ry: Math.max(0.4, 8 * (eyeOpen.value + browLift.value * 0.12) * blink.value),
+      opacity: 1 - Math.max(eyeSmile.value, giggle.value),
     }));
   const shine = (cx: number, r: number, dx: number, dy: number) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useAnimatedProps(() => ({
-      cx: cx + lookX.value + dx,
-      cy: 44 + lookY.value + dy * eyeOpen.value,
+      cx: cx + lookX.value + glanceX.value + dx,
+      cy: 44 + lookY.value + glanceY.value + dy * eyeOpen.value,
       r: r * Math.min(1, eyeOpen.value * blink.value * 1.6),
-      opacity: 1 - eyeSmile.value,
+      opacity: 1 - Math.max(eyeSmile.value, giggle.value),
     }));
   const happyEye = (cx: number) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useAnimatedProps(() => {
       const y = 45 + lookY.value * 0.5;
-      return { d: `M ${cx - 6.5} ${y + 2} Q ${cx} ${y - 7} ${cx + 6.5} ${y + 2}`, opacity: eyeSmile.value };
+      return { d: `M ${cx - 6.5} ${y + 2} Q ${cx} ${y - 7} ${cx + 6.5} ${y + 2}`, opacity: Math.max(eyeSmile.value, giggle.value) };
     });
   const brow = (side: -1 | 1) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useAnimatedProps(() => {
       const cx = side === -1 ? 35 : 65;
-      const by = 30 + browY.value - (eyeOpen.value - 1) * 4;
+      const by = 30 + browY.value - (eyeOpen.value - 1) * 4 - browLift.value * 3.5;
       const outerX = cx + side * 7;
       const innerX = cx - side * 7;
       const t = browTilt.value * 2.6;
       return {
         d: `M ${outerX} ${by + t} Q ${cx} ${by - 1.5} ${innerX} ${by - t}`,
-        opacity: browOpacity.value,
+        opacity: Math.max(browOpacity.value, browLift.value * 0.7),
       };
     });
 
@@ -265,13 +357,13 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
   const mouthProps = useAnimatedProps(() => {
     const w = mouthWidth.value / 2;
     const y = 61;
-    const curve = mouthCurve.value * 7;
-    const open = Math.max(mouthOpen.value, talk.value) * 11;
+    const curve = (mouthCurve.value + (1 - mouthCurve.value) * giggle.value) * 7;
+    const open = Math.max(mouthOpen.value, talk.value, giggle.value * 0.75) * 11;
     return {
       d: `M ${50 - w} ${y} Q 50 ${y + curve} ${50 + w} ${y} Q 50 ${y + curve + open} ${50 - w} ${y} Z`,
     };
   });
-  const blushProps = useAnimatedProps(() => ({ opacity: blush.value * 0.55 }));
+  const blushProps = useAnimatedProps(() => ({ opacity: Math.min(1, blush.value + giggle.value * 0.6) * 0.55 }));
 
   const bodyW = size;
   const bodyH = size * 0.92;
@@ -293,6 +385,7 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
         </Svg>
       </Animated.View>
 
+      <Pressable onPress={tappable ? onTap : undefined} disabled={!tappable} accessibilityLabel="Poga">
       <Animated.View style={[{ width: bodyW, height: bodyH, alignItems: 'center' }, bodyWrapStyle]}>
         {/* little antenna on top */}
         <Animated.View style={[styles.tuftWrap, { top: -size * 0.13, height: size * 0.2 }, tuftStyle]}>
@@ -363,6 +456,7 @@ export default function Poga({ mood, size = 220, level, talking = false, bounceK
           </Svg>
         </Animated.View>
       </Animated.View>
+      </Pressable>
 
       <Extras mood={mood} size={size} />
     </View>
