@@ -1,14 +1,39 @@
 // theme.ts
-// All of Poga's colours live here, so you can change the look of the
-// whole app from one place. Try changing a colour and saving the file!
+// Poga's whole look lives here: colours, fonts and spacing.
+// Change something here and every screen updates.
 
 export const colors = {
-  background: '#FFF8F0', // soft cream behind everything
-  header: '#FFE8D6', // peach strip at the top
-  pogaBubble: '#FFFFFF', // Poga's messages
-  userBubble: '#7C5CFF', // your messages (purple)
-  userText: '#FFFFFF',
-  text: '#2D2A32', // normal dark text
-  subtleText: '#8A8494', // grey text for small details
-  border: '#EADFD3',
+  // The night sky behind everything (top to bottom).
+  skyTop: '#0B0920',
+  skyMid: '#171236',
+  skyBottom: '#2A1A4D',
+
+  // Frosted-glass cards.
+  card: 'rgba(255,255,255,0.06)',
+  cardStrong: 'rgba(255,255,255,0.10)',
+  cardBorder: 'rgba(255,255,255,0.09)',
+
+  text: '#F5F0FF', // main text
+  subtleText: '#A9A1C9', // smaller, quieter text
+  faintText: '#6E6790', // hints and placeholders
+
+  accent: '#FFB38A', // warm peach, used for the main buttons
+  accentDeep: '#FF7EA8', // pink end of the button gradient
+  lilac: '#B9A3FF',
+  danger: '#FF7A85',
+};
+
+// Font names. They are loaded in App.tsx.
+export const fonts = {
+  display: 'Fraunces_600SemiBold', // big headings
+  displayItalic: 'Fraunces_400Regular_Italic', // Poga's quotes
+  body: 'PlusJakartaSans_400Regular',
+  bodyMedium: 'PlusJakartaSans_500Medium',
+  bodySemi: 'PlusJakartaSans_600SemiBold',
+  bodyBold: 'PlusJakartaSans_700Bold',
+};
+
+export const radius = {
+  card: 26,
+  pill: 999,
 };

@@ -1,0 +1,450 @@
+// TalkScreen.tsx
+// The heart of Poga. No chat bubbles: you just talk to Poga, it listens,
+// its face changes with what you're saying, and then it answers out loud.
+// Everything you say is quietly saved to your journal.
+
+import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Speech from 'expo-speech';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  Easing,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { GlassCard, MoodChip, SafetyLine } from '../components/Common';
+import { KeyboardIcon, MicIcon, SendIcon, SpeakerIcon, StopIcon } from '../components/Icons';
+import Poga, { colorForMood, PogaMood } from '../components/Poga';
+import SupportSheet from '../components/SupportSheet';
+import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
+import { JournalEntry, makeId, useJournal } from '../logic/journal';
+import { buildPogaResponse, greetingFor, PogaResponse, spokenVersion, startOfDay } from '../logic/pogaVoice';
+import { needsCrisisSupport } from '../logic/safety';
+import { useVoice } from '../logic/useVoice';
+import { colors, fonts, radius } from '../theme';
+
+type Phase = 'idle' | 'listening' | 'typing' | 'thinking' | 'responding';
+
+export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => void }) {
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+  const { entries, addEntry } = useJournal();
+  const voice = useVoice();
+
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [typed, setTyped] = useState('');
+  const [liveMood, setLiveMood] = useState<EmotionId[]>([]);
+  const [response, setResponse] = useState<PogaResponse | null>(null);
+  const [savedEntry, setSavedEntry] = useState<JournalEntry | null>(null);
+  const [mood, setMood] = useState<PogaMood>('idle');
+  const [bounceKey, setBounceKey] = useState(0);
+  const [talking, setTalking] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
+  const [support, setSupport] = useState<{ open: boolean; urgent: boolean }>({ open: false, urgent: false });
+
+  const todayCount = entries.filter((e) => e.createdAt >= startOfDay(Date.now()) && !e.sample).length;
+  const greeting = useMemo(() => greetingFor(Date.now(), todayCount), [todayCount]);
+
+  // What you're saying right now (spoken or typed).
+  const current = phase === 'typing' ? typed : voice.transcript;
+
+  // Poga's face follows your words while you talk.
+  useEffect(() => {
+    if (phase !== 'listening' && phase !== 'typing') return;
+    const t = setTimeout(() => {
+      if (needsCrisisSupport(current)) {
+        setMood('caring');
+        setLiveMood([]);
+        return;
+      }
+      const reading = detectEmotions(current);
+      const found = reading.top.filter((id) => id !== 'neutral');
+      setLiveMood(found);
+      // Poga's face shows the rough feeling first, because that's what it's listening for.
+      setMood(found.find((id) => EMOTIONS[id].valence < 0) ?? found[0] ?? 'listening');
+    }, 350);
+    return () => clearTimeout(t);
+  }, [current, phase]);
+
+  // When the microphone stops, Poga answers.
+  const wasListening = useRef(false);
+  useEffect(() => {
+    if (wasListening.current && !voice.listening && phase === 'listening') {
+      if (voice.transcript.trim()) finish(voice.transcript, true);
+      else backToIdle();
+    }
+    wasListening.current = voice.listening;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voice.listening]);
+
+  useEffect(() => () => void Speech.stop(), []);
+
+  function backToIdle() {
+    setPhase('idle');
+    setMood('idle');
+    setLiveMood([]);
+  }
+
+  async function onMicPress() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (phase === 'listening') {
+      voice.stop();
+      return;
+    }
+    Speech.stop();
+    setTalking(false);
+    setResponse(null);
+    setSavedEntry(null);
+    if (!voice.available) {
+      // Expo Go: use the keyboard's microphone instead.
+      openTyping();
+      return;
+    }
+    voice.reset();
+    const ok = await voice.start();
+    if (ok) {
+      setPhase('listening');
+      setMood('listening');
+    }
+  }
+
+  function openTyping() {
+    Speech.stop();
+    setTalking(false);
+    setResponse(null);
+    setSavedEntry(null);
+    setTyped('');
+    setPhase('typing');
+    setMood('listening');
+  }
+
+  function finish(text: string, spoken: boolean) {
+    const clean = text.trim();
+    if (!clean) return backToIdle();
+    setPhase('thinking');
+    setMood('thinking');
+    setLiveMood([]);
+
+    setTimeout(() => {
+      const reading = detectEmotions(clean);
+      const reply = buildPogaResponse(clean, reading, entries);
+      const entry: JournalEntry = {
+        id: makeId(),
+        createdAt: Date.now(),
+        text: clean,
+        spoken,
+        primary: reading.primary,
+        emotions: reading.top.map((id) => ({ id, score: reading.scores[id] ?? 1 })),
+        intensity: reading.intensity,
+        valence: reading.valence,
+        topics: reading.topics,
+        pogaLine: reply.line,
+        pogaPattern: reply.pattern,
+        pogaIdeas: reply.ideas,
+        crisis: reply.crisis,
+      };
+      addEntry(entry);
+      setSavedEntry(entry);
+      setResponse(reply);
+      setPhase('responding');
+
+      const rough = reading.top.find((id) => EMOTIONS[id].valence < 0);
+      setMood(reply.crisis ? 'caring' : (rough ?? reading.primary));
+      setBounceKey((k) => k + 1);
+
+      if (reply.crisis) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        setSupport({ open: true, urgent: true });
+      } else {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+
+      if (soundOn) {
+        setTalking(true);
+        Speech.speak(spokenVersion(reply), {
+          rate: Platform.OS === 'ios' ? 0.52 : 1,
+          pitch: 1.12,
+          onDone: () => setTalking(false),
+          onStopped: () => setTalking(false),
+          onError: () => setTalking(false),
+        });
+      }
+    }, 1100);
+  }
+
+  function toggleSound() {
+    if (soundOn) {
+      Speech.stop();
+      setTalking(false);
+    }
+    setSoundOn(!soundOn);
+  }
+
+  const pogaSize = Math.min(width * 0.5, phase === 'typing' ? 150 : phase === 'responding' ? 118 : 215, height * 0.26);
+  const tint = colorForMood(mood);
+  const dateLabel = new Date().toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={[styles.screen, { paddingTop: insets.top + 8 }]}>
+        {/* top bar */}
+        <View style={styles.topBar}>
+          <Text style={styles.date}>{dateLabel}</Text>
+          <Pressable onPress={toggleSound} hitSlop={10} style={styles.iconBtn}>
+            <SpeakerIcon size={18} muted={!soundOn} color={colors.subtleText} />
+          </Pressable>
+        </View>
+
+        {/* Poga */}
+        <View style={styles.pogaArea}>
+          <Poga mood={mood} size={pogaSize} level={voice.level} talking={talking} bounceKey={bounceKey} />
+        </View>
+
+        {/* what Poga says / what Poga hears */}
+        <ScrollView style={styles.captionArea} contentContainerStyle={styles.captionContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {phase === 'idle' && (
+            <Animated.View key="idle" entering={FadeIn.duration(500)} style={{ alignItems: 'center' }}>
+              <Text style={styles.pogaLine}>{greeting}</Text>
+              <Text style={styles.hint}>
+                {voice.available ? "tap the mic and just talk. i'll remember it for you." : 'tap the mic and talk to me. i’ll remember it for you.'}
+              </Text>
+            </Animated.View>
+          )}
+
+          {phase === 'listening' && (
+            <Animated.View key="listen" entering={FadeIn} style={{ alignItems: 'center', width: '100%' }}>
+              <Text style={styles.listeningLabel}>poga is listening</Text>
+              <Text style={styles.liveText} numberOfLines={4}>
+                {voice.transcript ? tail(voice.transcript, 170) : 'go on…'}
+              </Text>
+              <LiveMoods ids={liveMood} />
+            </Animated.View>
+          )}
+
+          {phase === 'typing' && (
+            <Animated.View key="typing" entering={FadeIn} style={{ alignItems: 'center', width: '100%' }}>
+              <LiveMoods ids={liveMood} />
+            </Animated.View>
+          )}
+
+          {phase === 'thinking' && (
+            <Animated.View key="think" entering={FadeIn} exiting={FadeOut}>
+              <Text style={styles.hint}>hmm, let me think about that…</Text>
+            </Animated.View>
+          )}
+
+          {phase === 'responding' && response && (
+            <View style={{ width: '100%' }}>
+              <Animated.Text entering={FadeInDown.duration(500)} style={[styles.pogaLine, styles.replyLine]}>
+                {response.line}
+              </Animated.Text>
+
+              {response.crisis && (
+                <Animated.View entering={FadeInDown.delay(250).duration(500)}>
+                  <Pressable onPress={() => setSupport({ open: true, urgent: true })} style={styles.crisisBtn}>
+                    <Text style={styles.crisisBtnText}>Talk to someone now</Text>
+                  </Pressable>
+                </Animated.View>
+              )}
+
+              {response.pattern && (
+                <Animated.View entering={FadeInDown.delay(350).duration(500)}>
+                  <GlassCard style={styles.insightCard}>
+                    <Text style={styles.cardLabel}>{response.isNewFriend ? 'we just met' : 'what i’ve noticed'}</Text>
+                    <Text style={styles.cardText}>{response.pattern}</Text>
+                  </GlassCard>
+                </Animated.View>
+              )}
+
+              {response.ideas.length > 0 && (
+                <Animated.View entering={FadeInDown.delay(600).duration(500)}>
+                  <GlassCard style={styles.insightCard}>
+                    <Text style={styles.cardLabel}>if you want my take</Text>
+                    {response.ideas.map((idea, i) => (
+                      <View key={i} style={styles.ideaRow}>
+                        <View style={[styles.ideaDot, { backgroundColor: tint }]} />
+                        <Text style={styles.ideaText}>{idea}</Text>
+                      </View>
+                    ))}
+                  </GlassCard>
+                </Animated.View>
+              )}
+
+              {savedEntry && (
+                <Animated.View entering={FadeIn.delay(900)} style={styles.savedRow}>
+                  {savedEntry.emotions.filter((e) => e.id !== 'neutral').map((e) => (
+                    <MoodChip key={e.id} id={e.id} small />
+                  ))}
+                  <Pressable onPress={onOpenJournal} hitSlop={8}>
+                    <Text style={styles.savedText}>saved to your journal ›</Text>
+                  </Pressable>
+                </Animated.View>
+              )}
+            </View>
+          )}
+        </ScrollView>
+
+        {/* quiet typing box */}
+        {phase === 'typing' && (
+          <Animated.View entering={FadeInDown.duration(300)} style={styles.typeBox}>
+            {!voice.available && <Text style={styles.typeHint}>tip: tap the 🎤 on your keyboard to talk instead of type</Text>}
+            <View style={styles.typeRow}>
+              <TextInput
+                value={typed}
+                onChangeText={setTyped}
+                placeholder="say it however it comes out…"
+                placeholderTextColor={colors.faintText}
+                multiline
+                autoFocus
+                style={styles.input}
+                selectionColor={colors.accent}
+              />
+              <Pressable
+                onPress={() => finish(typed, false)}
+                accessibilityLabel="Tell Poga"
+                disabled={!typed.trim()}
+                style={[styles.sendBtn, !typed.trim() && { opacity: 0.35 }]}
+              >
+                <SendIcon size={20} />
+              </Pressable>
+            </View>
+            <Pressable onPress={backToIdle} hitSlop={8}>
+              <Text style={styles.cancel}>never mind</Text>
+            </Pressable>
+          </Animated.View>
+        )}
+
+        {/* controls */}
+        {phase !== 'typing' && (
+          <View style={styles.controls}>
+            <Pressable onPress={openTyping} style={styles.sideBtn} disabled={phase === 'thinking'} accessibilityLabel="Type instead">
+              <KeyboardIcon size={20} color={colors.subtleText} />
+              <Text style={styles.sideLabel}>type</Text>
+            </Pressable>
+
+            <MicButton listening={phase === 'listening'} disabled={phase === 'thinking'} onPress={onMicPress} level={voice.level} />
+
+            <View style={styles.sideBtn}>
+              <Text style={styles.sideCount}>{entries.filter((e) => !e.sample).length}</Text>
+              <Text style={styles.sideLabel}>entries</Text>
+            </View>
+          </View>
+        )}
+        {phase !== 'typing' && (
+          <Text style={styles.micLabel}>
+            {phase === 'listening' ? 'tap when you’re done' : phase === 'responding' ? 'tap to keep talking' : ' '}
+          </Text>
+        )}
+        {voice.error && <Text style={styles.error}>{voice.error}</Text>}
+
+        <View style={{ paddingBottom: 4 }}>
+          <SafetyLine onPress={() => setSupport({ open: true, urgent: false })} />
+        </View>
+      </View>
+
+      <SupportSheet visible={support.open} urgent={support.urgent} onClose={() => setSupport({ open: false, urgent: false })} />
+    </KeyboardAvoidingView>
+  );
+}
+
+function tail(text: string, max: number): string {
+  return text.length > max ? '…' + text.slice(text.length - max) : text;
+}
+
+function LiveMoods({ ids }: { ids: EmotionId[] }) {
+  if (ids.length === 0) return null;
+  return (
+    <Animated.View entering={FadeIn} style={styles.liveMoods}>
+      <Text style={styles.soundsLike}>sounds like</Text>
+      {ids.map((id) => (
+        <Animated.View key={id} entering={FadeIn}>
+          <MoodChip id={id} small />
+        </Animated.View>
+      ))}
+    </Animated.View>
+  );
+}
+
+function MicButton({ listening, disabled, onPress, level }: { listening: boolean; disabled: boolean; onPress: () => void; level: ReturnType<typeof useSharedValue<number>> }) {
+  const ring = useSharedValue(0);
+  useEffect(() => {
+    ring.value = 0;
+    ring.value = withRepeat(withTiming(1, { duration: listening ? 1300 : 2600, easing: Easing.out(Easing.quad) }), -1, false);
+  }, [listening, ring]);
+
+  const ringStyle = useAnimatedStyle(() => ({
+    opacity: (1 - ring.value) * (listening ? 0.55 : 0.28),
+    transform: [{ scale: 1 + ring.value * (listening ? 0.7 : 0.4) }],
+  }));
+  const voiceStyle = useAnimatedStyle(() => ({ transform: [{ scale: 1 + level.value * 0.35 }], opacity: 0.25 + level.value * 0.4 }));
+
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityLabel={listening ? 'Done talking' : 'Talk to Poga'} style={({ pressed }) => [styles.micWrap, { opacity: disabled ? 0.5 : 1, transform: [{ scale: pressed ? 0.94 : 1 }] }]}>
+      <Animated.View style={[styles.micRing, ringStyle]} />
+      <Animated.View style={[styles.micRing, voiceStyle]} />
+      <LinearGradient colors={listening ? ['#FFFFFF', '#E7DEFF'] : [colors.accent, colors.accentDeep]} start={{ x: 0.1, y: 0 }} end={{ x: 0.9, y: 1 }} style={styles.mic}>
+        {listening ? <StopIcon size={26} /> : <MicIcon size={32} />}
+      </LinearGradient>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, paddingHorizontal: 22 },
+  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', height: 36 },
+  date: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1.6 },
+  iconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
+  pogaArea: { alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  captionArea: { flex: 1, marginTop: -8 },
+  captionContent: { alignItems: 'center', paddingBottom: 12, flexGrow: 1 },
+  pogaLine: { color: colors.text, fontFamily: fonts.display, fontSize: 25, lineHeight: 32, textAlign: 'center', letterSpacing: -0.2 },
+  replyLine: { fontSize: 22, lineHeight: 29 },
+  hint: { color: colors.subtleText, fontFamily: fonts.body, fontSize: 14.5, lineHeight: 21, textAlign: 'center', marginTop: 10, maxWidth: 280 },
+  listeningLabel: { color: colors.lilac, fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 10 },
+  liveText: { color: colors.text, opacity: 0.78, fontFamily: fonts.displayItalic, fontSize: 20, lineHeight: 28, textAlign: 'center' },
+  liveMoods: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', alignItems: 'center', marginTop: 14 },
+  soundsLike: { color: colors.faintText, fontFamily: fonts.body, fontSize: 12.5, marginRight: 2 },
+  insightCard: { marginTop: 14, paddingVertical: 15 },
+  cardLabel: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 11.5, letterSpacing: 1.3, textTransform: 'uppercase', marginBottom: 7 },
+  cardText: { color: colors.text, fontFamily: fonts.body, fontSize: 15, lineHeight: 22 },
+  ideaRow: { flexDirection: 'row', gap: 10, marginTop: 6, alignItems: 'flex-start' },
+  ideaDot: { width: 7, height: 7, borderRadius: 4, marginTop: 8 },
+  ideaText: { flex: 1, color: colors.text, fontFamily: fonts.body, fontSize: 14.5, lineHeight: 21 },
+  savedRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 16 },
+  savedText: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 12.5, marginLeft: 4 },
+  crisisBtn: { alignSelf: 'center', marginTop: 16, backgroundColor: '#FFD8C4', paddingHorizontal: 22, paddingVertical: 13, borderRadius: radius.pill },
+  crisisBtnText: { color: '#1E1236', fontFamily: fonts.bodyBold, fontSize: 15 },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, marginTop: 6 },
+  sideBtn: { width: 64, alignItems: 'center', gap: 4 },
+  sideLabel: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 11.5 },
+  sideCount: { color: colors.subtleText, fontFamily: fonts.display, fontSize: 19 },
+  micWrap: { width: 96, height: 96, alignItems: 'center', justifyContent: 'center' },
+  micRing: { position: 'absolute', width: 84, height: 84, borderRadius: 42, backgroundColor: colors.accentDeep },
+  mic: { width: 84, height: 84, borderRadius: 42, alignItems: 'center', justifyContent: 'center', shadowColor: colors.accentDeep, shadowOpacity: 0.6, shadowRadius: 18, shadowOffset: { width: 0, height: 6 } },
+  micLabel: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 12, textAlign: 'center', marginTop: 2, height: 18 },
+  error: { color: colors.danger, fontFamily: fonts.body, fontSize: 12.5, textAlign: 'center', marginTop: 4 },
+  typeBox: { backgroundColor: colors.cardStrong, borderRadius: radius.card, borderWidth: 1, borderColor: colors.cardBorder, padding: 12, marginBottom: 6 },
+  typeHint: { color: colors.subtleText, fontFamily: fonts.body, fontSize: 12, marginBottom: 6, marginLeft: 4 },
+  typeRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+  input: { flex: 1, minHeight: 44, maxHeight: 140, color: colors.text, fontFamily: fonts.body, fontSize: 16.5, lineHeight: 23, paddingHorizontal: 6, paddingTop: 8, paddingBottom: 8 },
+  sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  cancel: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 12.5, textAlign: 'center', marginTop: 8 },
+});

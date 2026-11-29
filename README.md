@@ -1,117 +1,99 @@
-# Poga 🌙 — your AI friend
+# Poga 🌙 your AI friend
 
-Poga is a friendly phone app you can talk to at night. Right now it has one
-feature: a **chat screen**. Poga's replies are simple placeholders for now
-(no real AI yet). Real AI, calendar plans, mood tracking and goal tracking
-come later.
+Poga isn't a chatbot. It's a little glowing friend you **talk to** at the end
+of the day. It listens, its face changes with what you're saying, it answers
+out loud like a friend would, and it quietly keeps everything as a journal so
+you can look back at how you've been feeling.
+
+## What's in the app
+
+| Tab | What it does |
+| --- | --- |
+| **Talk** | Tap the mic and just talk (or tap **type** if you can't talk out loud). Poga's face reacts live, then it answers: an honest reaction, a pattern it noticed in your past entries ("you get drained around midday a lot"), and a few real options. Everything is saved to your journal. |
+| **Journal** | Every entry, grouped by day, with the feelings Poga picked up, the topics, and what Poga said. Tap one to read it in full or delete it. |
+| **Moods** | Your week as coloured orbs, a 2-week mood line, what you felt most, what's been on your mind, and Poga's take on your week. |
+
+**Safety:** a line at the bottom of the Talk screen always says Poga is an AI
+and can get things wrong, with a link to real helplines. If you say something
+that sounds like you might hurt yourself, Poga stops joking around, says so,
+and opens the helplines straight away (tap to call).
+
+Poga's brain runs on your phone for now (no internet, no AI service yet). Your
+entries are saved only on your phone.
 
 ---
 
-## Run Poga on your phone (step by step, for Mac)
+## Try it on your iPhone
 
-Do each step in order. You only need to do steps 1 to 3 once.
-
-### 1. Install Node.js
-*Node.js is the engine that runs the app's code on your computer.*
-
-1. Go to **https://nodejs.org**.
-2. Click the big **LTS** download button.
-3. Open the downloaded file and click **Continue** until it finishes.
-
-### 2. Install Git
-*Git downloads the project's code from GitHub and keeps track of changes.*
-
-1. Open the **Terminal** app (press `⌘ + Space`, type `Terminal`, press Enter).
-2. Type this and press Enter:
-   ```
-   git --version
-   ```
-3. If a box pops up asking to install "command line developer tools", click
-   **Install** and wait. If it prints a version number instead, Git is
-   already installed.
-
-### 3. Install Expo Go on your phone
-*Expo Go is a phone app that opens your app while you are building it.*
-
-- iPhone: search **Expo Go** in the App Store and install it.
-- Android: search **Expo Go** in the Google Play Store and install it.
-
-### 4. Download the Poga code
-In Terminal, copy and paste these lines **one at a time**, pressing Enter
-after each:
+You've already done the setup once, so it's just this. Open **Terminal** and
+run these one at a time:
 
 ```
-cd ~
-git clone https://github.com/preetisaroa2008-droid/poga.git
-cd poga
+cd ~/Desktop/poga
+```
+Goes into your Poga folder.
+
+```
+git pull
+```
+Downloads the newest Poga code from GitHub. You should see a list of changed files.
+
+```
 npm install
 ```
+Downloads the new building blocks Poga needs (animation, voice, fonts). Takes a
+minute. Warnings in yellow are normal; red `ERR!` is not.
 
-- `cd ~` goes to your home folder.
-- `git clone …` downloads Poga into a new folder called `poga`.
-- `cd poga` goes into that folder.
-- `npm install` downloads the building blocks the app needs (takes a minute or two).
-
-> Tip: keep this folder **outside OneDrive**. `npm install` creates thousands
-> of small files, and OneDrive will try to sync all of them.
-
-### 5. Start Poga
-In the same Terminal window, type:
-
-```
-npx expo start
-```
-
-A big **QR code** appears in Terminal. Leave this window open.
-
-### 6. Open Poga on your phone
-Make sure your phone and computer are on the **same Wi-Fi**.
-
-- iPhone: open the normal **Camera** app, point it at the QR code, and tap
-  the banner that appears.
-- Android: open **Expo Go** and tap **Scan QR code**.
-
-Poga opens. Say hi! 👋
-
-### Next time
-You only need:
-```
-cd ~/poga
-npx expo start
-```
-Then scan the QR code again. To stop the app, click on Terminal and press
-`Control + C`.
-
-### If it doesn't connect
-Stop it with `Control + C`, then run:
 ```
 npx expo start --tunnel
 ```
-and scan the new QR code. This works even on tricky Wi-Fi like university
-networks.
+Starts Poga. When the QR code appears, scan it with your iPhone **Camera** and
+open it in Expo Go.
+
+### Talking in Expo Go
+Expo Go can't do Poga's hands-free listening (that needs the full build, below).
+So in Expo Go, tapping the mic opens a text box: tap the **🎤 on your iPhone
+keyboard** and talk, then tap the ↑ button. Poga reacts the same way.
+
+### See it with some history
+Go to **Moods** and tap **add a sample two weeks**. You'll see the charts fill
+in, and Poga will start noticing patterns when you talk to it. Tap **remove the
+sample entries** at the bottom of Moods to clear them.
 
 ---
 
-## Open the code in VS Code
-1. Open VS Code.
-2. Click **File → Open Folder…** and choose the `poga` folder in your home folder.
-3. While `npx expo start` is running, any file you save updates on your
-   phone within a second or two.
+## Get the full voice version (later)
 
-**Try it:** open `src/theme.ts`, change `userBubble: '#7C5CFF'` to
-`userBubble: '#FF5C8A'`, and save. Your chat bubbles turn pink!
+Hands-free listening, where Poga hears you live and reacts while you talk, uses
+your iPhone's built-in speech recognition. That needs a real build of the app
+instead of Expo Go. The free way on a Mac:
+
+1. Install **Xcode** from the Mac App Store (big download).
+2. Plug your iPhone into the Mac with a cable.
+3. In Terminal, inside the poga folder, run `npx expo run:ios --device` and pick your iPhone.
+4. The first time, Xcode asks you to sign in with your Apple ID. Then on the
+   iPhone go to **Settings → General → VPN & Device Management** and trust your
+   Apple ID.
+
+---
 
 ## Where things live
 
 | File | What it does |
 | --- | --- |
-| `App.tsx` | The front door. Opens the chat screen. |
-| `src/screens/ChatScreen.tsx` | The chat screen: message list and typing box. |
-| `src/components/MessageBubble.tsx` | Draws one chat bubble. |
-| `src/logic/pogaReplies.ts` | Decides what Poga says back. Real AI will plug in here later. |
-| `src/theme.ts` | All the app's colours. |
-| `app.json` | The app's name, icon and settings. |
+| `App.tsx` | The front door: loads fonts and your journal, switches tabs. |
+| `src/screens/TalkScreen.tsx` | Talking to Poga. |
+| `src/screens/JournalScreen.tsx` | The journal timeline and entry details. |
+| `src/screens/MoodsScreen.tsx` | Mood charts and Poga's weekly take. |
+| `src/components/Poga.tsx` | The animated Poga character and all its faces. |
+| `src/logic/emotions.ts` | Works out how you're feeling and what about. |
+| `src/logic/pogaVoice.ts` | What Poga says back, including the patterns it spots. |
+| `src/logic/safety.ts` | Crisis words and helpline numbers. |
+| `src/logic/journal.ts` | Saves your entries on your phone. |
+| `src/logic/useVoice.ts` | Live speech to text (full build only). |
+| `src/theme.ts` | Colours and fonts. |
 
 ## Built with
-- **TypeScript**: JavaScript with extra checks that catch mistakes early.
-- **React Native + Expo**: lets one set of code run on both iPhone and Android.
+TypeScript, React Native and Expo. Animation with `react-native-reanimated`,
+drawing with `react-native-svg`, voice with `expo-speech-recognition` (listening)
+and `expo-speech` (Poga talking back).
