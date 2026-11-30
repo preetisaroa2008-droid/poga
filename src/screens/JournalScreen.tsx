@@ -4,7 +4,7 @@
 
 import { useMemo, useState } from 'react';
 import * as Notifications from 'expo-notifications';
-import { Alert, Linking, Modal, Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Platform, Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13,6 +13,7 @@ import { CloseIcon } from '../components/Icons';
 import Poga from '../components/Poga';
 import { EMOTIONS, TOPIC_LABELS } from '../logic/emotions';
 import { JournalEntry, useJournal } from '../logic/journal';
+import { confirmAction } from '../logic/confirm';
 import { PRIVACY_URL } from '../logic/links';
 import { usePlans } from '../logic/plans';
 import { useUsage } from '../logic/usage';
@@ -122,17 +123,10 @@ function EntrySheet({ entry, onClose }: { entry: JournalEntry | null; onClose: (
   if (!entry) return null;
 
   const confirmDelete = () =>
-    Alert.alert('Delete this entry?', 'It will be gone from your journal and your mood history.', [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteEntry(entry.id);
-          onClose();
-        },
-      },
-    ]);
+    confirmAction('Delete this entry?', 'It will be gone from your journal and your mood history.', 'Delete', () => {
+      deleteEntry(entry.id);
+      onClose();
+    }, 'Keep it');
 
   return (
     <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
@@ -200,22 +194,15 @@ function PrivacyFooter() {
   const { clearPlans } = usePlans();
   const { clearAll } = useUsage();
   const confirmWipe = () =>
-    Alert.alert('Delete everything?', 'Your whole journal, moods, plans and reminders will be deleted from this phone. This can’t be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete everything',
-        style: 'destructive',
-        onPress: () => {
-          clearJournal();
-          clearPlans();
-          clearAll();
-          Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
-        },
-      },
-    ]);
+    confirmAction('Delete everything?', 'Your whole journal, moods, plans and reminders will be deleted from this device. This can’t be undone.', 'Delete everything', () => {
+      clearJournal();
+      clearPlans();
+      clearAll();
+      if (Platform.OS !== 'web') Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+    });
   return (
     <View style={styles.footer}>
-      <Text style={styles.footerText}>Your journal is saved on this phone only.</Text>
+      <Text style={styles.footerText}>Your journal is saved on this device only.</Text>
       <View style={styles.footerRow}>
         <Pressable onPress={() => Linking.openURL(PRIVACY_URL)} hitSlop={8} accessibilityRole="link">
           <Text style={styles.footerLink}>Privacy policy</Text>

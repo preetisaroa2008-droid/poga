@@ -142,7 +142,7 @@ function cleanTitle(raw: string): string | null {
   let t = raw
     .replace(DATE_WORDS, ' ')
     .replace(TIME_WORDS, ' ')
-    .split(/\s+(?:and|but|so|which|because|cause|cos|that i'?m|and i'?m|i'?m)\s+/i)[0]
+    .split(/\s+(?:and|but|so|which|because|cause|cos|that i'?m|and i'?m|i'?m)\s+|\s*[,(—–-]\s+/i)[0]
     .replace(/^(?:a|an|the|my|this|that|to)\s+/i, '')
     .replace(/[,.!?;:]+$/g, '')
     .replace(/\s+/g, ' ')
@@ -217,14 +217,18 @@ export type FoundPlan = { title: string; when: number | null; allDay: boolean };
 
 export function findPlans(text: string, now = Date.now()): FoundPlan[] {
   const found: FoundPlan[] = [];
-  const sentences = text.split(/(?<=[.!?\n])\s+|\s*;\s*|,\s+(?=(?:and\s+)?(?:i|i've|ive|i'm|im|my|there)\b)/i);
+  const sentences = text.split(/(?<=[.!?\n])\s+|\s*;\s*|,\s+(?=(?:and\s+)?(?:i|i've|ive|i'm|im|my|there)\b)|\s+(?:and|but|so|plus)\s+(?=(?:i|i've|ive|i'm|im|there)\b)/i);
   for (const sentence of sentences) {
     const hasDate = new RegExp(DATE_WORDS.source, 'i').test(sentence) || /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\bat \d{1,2}\b/i.test(sentence);
     const must = sentence.match(MUST);
     const have = sentence.match(HAVE);
     let rest: string | null = null;
     if (must) rest = sentence.slice((must.index ?? 0) + must[0].length);
-    else if (have && hasDate) rest = sentence.slice((have.index ?? 0) + have[0].length);
+    else if (have && hasDate) {
+      rest = sentence.slice((have.index ?? 0) + have[0].length);
+      // "my exam is tomorrow" is a plan; "my boss yelled at me today" isn't.
+      if (/^my\b/i.test(have[0]) && !/^\s*(?:\w+\s+){0,3}?(?:is|are)\b/i.test(rest)) rest = null;
+    }
     if (!rest) continue;
     // "my exam is tomorrow" -> "exam"
     rest = rest.replace(/\s+(?:is|are|was)\s+(?:on\s+)?(?=today|tonight|tomorrow|tmrw|on|this|next|at|\w+day)/i, ' ');

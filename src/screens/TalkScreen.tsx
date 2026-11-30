@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassCard, MoodChip, SafetyLine } from '../components/Common';
 import { KeyboardIcon, MicIcon, PauseIcon, SendIcon, SpeakerIcon } from '../components/Icons';
 import Poga, { colorForMood, PogaMood } from '../components/Poga';
+import CalendarButtons from '../components/CalendarButtons';
 import PlusSheet, { PlusSource } from '../components/PlusSheet';
 import SupportSheet from '../components/SupportSheet';
 import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
@@ -54,7 +55,7 @@ import { askForNotifications, cancelReminders, scheduleReminders } from '../logi
 import { needsCrisisSupport } from '../logic/safety';
 import { askCloud, OUT_OF_TALKS, reportReply } from '../logic/pogaCloud';
 import { FREE_TALKS_PER_DAY, useUsage } from '../logic/usage';
-import { speak, stopSpeaking } from '../logic/pogaSpeaker';
+import { speak, stopSpeaking, unlockSpeech } from '../logic/pogaSpeaker';
 import { useVoice } from '../logic/useVoice';
 import { colors, fonts, radius } from '../theme';
 
@@ -128,8 +129,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
 
   // Start listening on its own when the app opens, if you've already
   // allowed the microphone (just like a voice call).
+  // (Not on the website: browsers only allow the mic after you tap something.)
   useEffect(() => {
-    if (!voice.available) return;
+    if (!voice.available || Platform.OS === 'web') return;
     voice.hasPermission().then((ok) => {
       if (ok) startHandsFree();
     });
@@ -177,7 +179,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
       if (!response) setMood('listening');
     } else {
       setHandsFree(false);
-      backToIdle();
+      // If the browser wouldn't let Poga listen, offer typing instead.
+      if (Platform.OS === 'web') openTyping();
+      else backToIdle();
     }
   }
 
@@ -211,6 +215,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   }
 
   async function onMicPress() {
+    unlockSpeech();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (handsFree) {
       pauseHandsFree();
@@ -307,7 +312,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         addPlans(newPlans);
         if (!fromCloud) {
           const names = newPlans.map((p) => thePlan(p.title));
-          reply.planNote = `i've put ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]} on your plans. want a reminder?`;
+          reply.planNote = `i've put ${names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]} on your plans. ${Platform.OS === 'web' ? 'want it in your calendar?' : 'want a reminder?'}`;
         }
       }
       setNotedPlans(newPlans);
@@ -396,8 +401,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
 
   // Keep Poga's last answer on screen while it waits for you to talk again.
   const showReply = !!response && (phase === 'responding' || (phase === 'listening' && !voice.transcript));
-  const pogaSize = Math.min(width * 0.6, phase === 'typing' ? 160 : showReply ? 130 : 250, height * 0.3);
+  const pogaSize = Math.min(width * 0.6, phase === 'typing' ? 160 : showReply ? 130 : 250, height * 0.27);
   const tint = colorForMood(mood);
+  const pillState: PillState = talking ? 'talking' : phase === 'listening' ? 'recording' : phase === 'thinking' ? 'thinking' : handsFree ? 'waiting' : 'off';
   const dateLabel = new Date().toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase();
 
   return (
@@ -406,7 +412,11 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         {/* top bar */}
         <View style={styles.topBar}>
           <Text style={styles.date}>{dateLabel}</Text>
-          <StatusPill state={talking ? 'talking' : phase === 'listening' ? 'recording' : phase === 'thinking' ? 'thinking' : handsFree ? 'waiting' : 'off'} />
+          {pillState === 'off' ? (
+            <TalksLeft left={usage.talksLeft} onPlus={() => setPlusOpen('talk_badge')} />
+          ) : (
+            <StatusPill state={pillState} />
+          )}
           <Pressable onPress={toggleSound} hitSlop={10} style={styles.iconBtn}>
             <SpeakerIcon size={18} muted={!soundOn} color={colors.subtleText} />
           </Pressable>
@@ -427,7 +437,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
                   ? "that's our free talks for today. you can still talk and i'll save it to your journal."
                   : voice.available ? "tap the mic and just talk. i'll remember it for you." : 'tap the mic and talk to me. i’ll remember it for you.'}
               </Text>}
-              <TalksLeft left={usage.talksLeft} onPlus={() => setPlusOpen('talk_badge')} />
+
             </Animated.View>
           )}
 
@@ -477,13 +487,14 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
                         </Text>
                       </View>
                     ))}
-                    {remindersOn ? (
+                    {Platform.OS === 'web' ? null : remindersOn ? (
                       <Text style={styles.remindDone}>reminders on. i'll check in after, too.</Text>
                     ) : (
                       <Pressable onPress={turnOnReminders} style={styles.remindBtn} accessibilityRole="button">
                         <Text style={styles.remindBtnText}>remind me</Text>
                       </Pressable>
                     )}
+                    <CalendarButtons plans={notedPlans} />
                   </GlassCard>
                 </Animated.View>
               )}
@@ -580,7 +591,10 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
                 selectionColor={colors.accent}
               />
               <Pressable
-                onPress={() => finish(typed, false)}
+                onPress={() => {
+                  unlockSpeech();
+                  finish(typed, false);
+                }}
                 accessibilityLabel="Tell Poga"
                 disabled={!typed.trim()}
                 style={[styles.sendBtn, !typed.trim() && { opacity: 0.35 }]}
@@ -628,7 +642,7 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   );
 }
 
-// "2 of 3 free talks left today · Poga Plus"
+// "2 free talks left · Plus" in the top bar (tap it to see Poga Plus).
 function TalksLeft({ left, onPlus }: { left: number; onPlus: () => void }) {
   return (
     <Pressable onPress={onPlus} hitSlop={8} style={styles.talksLeft} accessibilityRole="button" accessibilityLabel="See Poga Plus">
@@ -638,7 +652,7 @@ function TalksLeft({ left, onPlus }: { left: number; onPlus: () => void }) {
         ))}
       </View>
       <Text style={styles.talksLeftText}>
-        {left} of {FREE_TALKS_PER_DAY} free talks left today · <Text style={styles.plusLink}>Poga Plus</Text>
+        {left} free {left === 1 ? 'talk' : 'talks'} left · <Text style={styles.plusLink}>Plus</Text>
       </Text>
     </Pressable>
   );
@@ -771,7 +785,7 @@ const styles = StyleSheet.create({
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   reportBtn: { alignSelf: 'center', marginTop: 14, padding: 6 },
   reportText: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 12 },
-  talksLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
+  talksLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
   talkDots: { flexDirection: 'row', gap: 4 },
   talkDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.14)' },
   talkDotOn: { backgroundColor: colors.accent },

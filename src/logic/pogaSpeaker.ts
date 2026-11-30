@@ -6,6 +6,7 @@
 // more human than the default). Later, a cloud voice (ElevenLabs) can plug
 // in here and the rest of the app won't change.
 
+import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import * as Speech from 'expo-speech';
 
@@ -36,6 +37,8 @@ async function pickVoice(): Promise<string | null> {
       if (/compact|eloquence|novelty|bells|bubbles|whisper|zarvox|trinoids|albert|bad news|good news|organ|jester|cellos|wobble|boing/i.test(`${v.identifier} ${v.name}`)) s -= 200;
       return s;
     };
+    // Browsers load their voices a moment after the page opens: try again later.
+    if (!voices.length && Platform.OS === 'web') return null;
     const best = voices.sort((a, b) => score(b) - score(a))[0];
     chosenVoice = best && score(best) > 0 ? best.identifier : null;
   } catch {
@@ -79,16 +82,37 @@ export async function speak(text: string, events: { onDone: () => void }) {
     }
   }
 
-  // 2. The phone's own best voice.
+  // 2. The phone's (or browser's) own best voice.
   const voice = await pickVoice();
+  let finished = false;
+  const done = () => {
+    if (finished) return;
+    finished = true;
+    events.onDone();
+  };
   Speech.speak(forSpeech(text), {
     voice: voice ?? undefined,
     rate: 1.0, // normal speed (it was accidentally half speed before)
     pitch: 1.05,
-    onDone: events.onDone,
-    onStopped: events.onDone,
-    onError: events.onDone,
+    onDone: done,
+    onStopped: done,
+    onError: done,
   });
+  // Browsers sometimes forget to say "finished", so don't wait forever.
+  if (Platform.OS === 'web') setTimeout(done, Math.min(45000, 3000 + text.length * 85));
+}
+
+// iPhone Safari only lets a page talk after you've tapped something.
+// Calling this from a tap "unlocks" Poga's voice for the rest of the visit.
+let unlocked = false;
+export function unlockSpeech() {
+  if (unlocked || Platform.OS !== 'web' || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  unlocked = true;
+  try {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    window.speechSynthesis.speak(u);
+  } catch {}
 }
 
 export function stopSpeaking() {

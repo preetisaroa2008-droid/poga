@@ -36,7 +36,13 @@
       "edgeToEdgeEnabled": true
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "bundler": "metro",
+      "name": "Poga",
+      "shortName": "Poga",
+      "themeColor": "#0B0920",
+      "backgroundColor": "#0B0920"
     },
     "backgroundColor": "#0B0920",
     "plugins": [

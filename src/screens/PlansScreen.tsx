@@ -4,7 +4,7 @@
 // turn on reminders, and Poga asks how they went afterwards.
 
 import * as Haptics from 'expo-haptics';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, Layout } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
@@ -13,6 +13,8 @@ import { GlassCard, MoodChip } from '../components/Common';
 import { CloseIcon } from '../components/Icons';
 import Poga from '../components/Poga';
 import { followUpTime, Plan, usePlans, whenLabel } from '../logic/plans';
+import { downloadIcs, openGoogleCalendar } from '../logic/calendar';
+import { confirmAction, tellUser } from '../logic/confirm';
 import { askForNotifications, cancelReminders, scheduleReminders } from '../logic/reminders';
 import { colors, fonts, radius } from '../theme';
 
@@ -42,13 +44,21 @@ export default function PlansScreen({ onTalk }: { onTalk: () => void }) {
 
   async function toggleRemind(p: Plan) {
     Haptics.selectionAsync().catch(() => {});
+    // In a web browser Poga can't send reminders, so the bell adds the plan
+    // to your calendar instead (Apple Calendar on iPhones, Google elsewhere).
+    if (Platform.OS === 'web') {
+      const apple = typeof navigator !== 'undefined' && /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+      if (apple) downloadIcs(p);
+      else openGoogleCalendar(p);
+      return;
+    }
     if (p.remind) {
       cancelReminders(p);
       updatePlan(p.id, { remind: false, notificationIds: [] });
       return;
     }
     if (!(await askForNotifications())) {
-      Alert.alert('Notifications are off', 'To get reminders, turn on notifications for this app in Settings.');
+      tellUser('Notifications are off', 'To get reminders, turn on notifications for this app in Settings.');
       return;
     }
     const ids = await scheduleReminders(p);
@@ -56,17 +66,10 @@ export default function PlansScreen({ onTalk }: { onTalk: () => void }) {
   }
 
   function remove(p: Plan) {
-    Alert.alert('Remove this plan?', p.title, [
-      { text: 'Keep', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => {
-          cancelReminders(p);
-          deletePlan(p.id);
-        },
-      },
-    ]);
+    confirmAction('Remove this plan?', p.title, 'Remove', () => {
+      cancelReminders(p);
+      deletePlan(p.id);
+    }, 'Keep');
   }
 
   const card = (p: Plan, i: number) => (

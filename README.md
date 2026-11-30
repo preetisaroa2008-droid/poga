@@ -23,6 +23,72 @@ the cloud brain (below). Your journal entries are saved only on your phone.
 
 ---
 
+## Put Poga on the web (free, about 10 minutes)
+
+Poga runs as a website, so anyone can open a link on their phone. No app
+store, no review, no fees. Hands-free voice works best in **Chrome** (Android
+and laptops). On iPhone Safari, voice can be patchy, so Poga offers typing
+(and the keyboard's own 🎤 button) instead.
+
+**1. Put Poga online with Vercel (free)**
+1. Go to **vercel.com** and click **Sign Up** → **Continue with GitHub**.
+   Pick the free **Hobby** plan.
+2. Click **Add New… → Project**. Find **poga** in the list and click **Import**.
+3. Don't change any settings (the file `vercel.json` already tells Vercel what
+   to do). Click **Deploy**.
+4. Wait about 3 minutes. You'll see confetti and a link like
+   `poga-abc123.vercel.app`. That's Poga! Open it on your phone.
+
+From now on, every time something is merged into `main` on GitHub, Vercel
+updates the website by itself within a few minutes.
+
+**2. Give the website Poga's AI brain** (after you've done
+"Turn on Poga's real AI brain" below)
+1. In Vercel, open your poga project → **Settings → Environment Variables**.
+2. Add `EXPO_PUBLIC_POGA_URL` and `EXPO_PUBLIC_POGA_KEY`, with the same values
+   as in your `.env.local` file. Click **Save** after each.
+3. Go to **Deployments**, click the **⋯** next to the top one → **Redeploy**.
+
+**3. Turn on the daily limit, Poga Plus counter and reports in Supabase**
+1. In Supabase, open **SQL Editor → New query**.
+2. Paste everything from `supabase/migrations/20261130000000_usage_and_plus.sql`
+   and click **Run**. You should see "Success. No rows returned".
+3. Open **Edge Functions → poga → Code**, paste the new
+   `supabase/functions/poga/index.ts`, and click **Deploy** again.
+
+**4. Fill in your contact email in the privacy policy**
+Open `docs/privacy-policy.md` on GitHub, click the ✏️ pencil, replace
+`YOUR-SUPPORT-EMAIL-HERE` with an email for Poga (a new free Gmail like
+`poga.support@gmail.com` is fine), and click **Commit changes**.
+
+**See who wants Poga Plus.** In Supabase, open **SQL Editor** and run:
+```sql
+select price, count(distinct device_id) as people
+from poga_plus_interest group by price order by people desc;
+```
+`price` is empty for people who only opened the Plus panel.
+
+**How many people used Poga each day:**
+```sql
+select day, count(*) as people, sum(replies) as replies
+from poga_usage group by day order by day desc;
+```
+
+**Free plan limits.** Everyone gets **3 talks a day** (a talk is one sitting;
+anything within 15 minutes of Poga's last reply counts as the same talk). After
+that Poga still saves what you say to your journal, it just doesn't do the full
+AI reply until midnight. Crisis messages are never limited. The cloud also caps
+each device at 40 replies a day (change it with a Supabase secret
+`POGA_DAILY_REPLIES`). The numbers live in `src/logic/usage.ts`.
+
+**Try the website on your Mac first** (optional):
+```
+npx expo start --web
+```
+This opens Poga in your browser. Press `Control + C` in Terminal to stop it.
+
+---
+
 ## Try it on your iPhone
 
 You've already done the setup once, so it's just this. Open **Terminal** and

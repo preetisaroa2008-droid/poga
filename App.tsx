@@ -15,10 +15,11 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import InstallHint from './src/components/InstallHint';
 import NightSky from './src/components/NightSky';
 import TabBar, { Tab } from './src/components/TabBar';
 import { JournalProvider, useJournal } from './src/logic/journal';
@@ -50,7 +51,10 @@ export default function App() {
         <UsageProvider>
         <View style={{ flex: 1, backgroundColor: '#0B0920' }}>
           <NightSky />
-          {fontsLoaded && <Screens />}
+          {/* On a laptop the website stays phone-shaped in the middle of the screen. */}
+          <View style={{ flex: 1, width: '100%', maxWidth: Platform.OS === 'web' ? 480 : undefined, alignSelf: 'center' }}>
+            {fontsLoaded && <Screens />}
+          </View>
         </View>
         <StatusBar style="light" />
         </UsageProvider>
@@ -99,6 +103,7 @@ function Screens() {
         </Animated.View>
       )}
       <TabBar tab={tab} onChange={setTab} />
+      <InstallHint />
     </View>
   );
 }
