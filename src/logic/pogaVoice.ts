@@ -24,6 +24,7 @@ export type PogaResponse = {
   smallTalk?: boolean; // just chatting ("hi poga"), not saved to the journal
   planNote?: string; // "i've put your exam on your plans"
   followUp?: { planId: string; outcome: 'done' | 'missed' | 'unclear' };
+  outOfTalks?: boolean; // today's free talks are used up: saved to the journal, short reply
 };
 
 export type PogaFace = 'hello' | 'laughing' | 'love' | 'surprised';
@@ -449,4 +450,14 @@ export function greetingFor(now = Date.now(), entryCountToday = 0): string {
   if (hour < 17) return 'hey you. how’s the day going?';
   if (hour < 21) return 'hey. how was today, really?';
   return 'night owl. let it all out.';
+}
+
+// What Poga says when today's free talks are used up. Your words are still
+// saved to the journal, Poga just doesn't do the full thinking reply.
+export function outOfTalksLine(): string {
+  return pick([
+    "got it, it's saved in your journal. that's all my thinking juice for today, so i'll properly catch up with you tomorrow.",
+    "saved it for you. i've used up my brain for today, but i'm reading this first thing tomorrow, promise.",
+    "noted, it's in your journal. i'm all talked out for today, let's pick this up tomorrow.",
+  ]);
 }

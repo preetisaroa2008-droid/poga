@@ -10,14 +10,41 @@
 //   POGA_MODEL           optional, which Claude model to use (default: claude-haiku-5-5)
 //   ELEVENLABS_API_KEY   optional, turns on the ElevenLabs voice
 //   ELEVENLABS_VOICE_ID  optional, which ElevenLabs voice to use
+//   POGA_DAILY_REPLIES   optional, most replies one phone gets per day (default 40)
+//
+// Supabase gives every function SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on
+// its own. We use them to count replies per phone and to save Poga Plus taps
+// and reported replies (tables in supabase/migrations). If those tables
+// don't exist yet, Poga still works, it just doesn't count.
 
 import Anthropic from 'npm:@anthropic-ai/sdk@^1.14.0';
+import { createClient } from 'npm:@supabase/supabase-js@^2.49.0';
 
 const MODEL = Deno.env.get('POGA_MODEL') ?? 'claude-haiku-5-5';
 const ELEVEN_KEY = Deno.env.get('ELEVENLABS_API_KEY');
 const ELEVEN_VOICE = Deno.env.get('ELEVENLABS_VOICE_ID') ?? '21m00Tcm4TlvDq8ikWAM';
 
 const anthropic = Deno.env.get('ANTHROPIC_API_KEY') ? new Anthropic() : null;
+const DAILY_REPLIES = Number(Deno.env.get('POGA_DAILY_REPLIES') ?? '40');
+
+const SUPA_URL = Deno.env.get('SUPABASE_URL');
+const SUPA_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const db = SUPA_URL && SUPA_KEY ? createClient(SUPA_URL, SUPA_KEY, { auth: { persistSession: false } }) : null;
+
+// Counts one reply for this phone today and returns the new total.
+// Returns 0 (don't block) if counting isn't set up or fails.
+async function countReply(deviceId: string, day: string): Promise<number> {
+  if (!db || !deviceId) return 0;
+  const { data, error } = await db.rpc('poga_count_reply', { p_device: deviceId.slice(0, 64), p_day: day });
+  if (error) {
+    console.error('usage count failed', error.message);
+    return 0;
+  }
+  return Number(data) || 0;
+}
+
+const cleanId = (v: unknown) => (typeof v === 'string' ? v.slice(0, 64) : '');
+const cleanText = (v: unknown, n: number) => (typeof v === 'string' ? v.slice(0, n) : '');
 
 const SYSTEM = `You are Poga, a little glowing creature who lives in someone's phone and is their close friend. At the end of the day they talk to you out loud, and you answer out loud.
 
@@ -80,6 +107,7 @@ const SCHEMA = {
 };
 
 type ReplyRequest = {
+  device_id?: string; // a random id for the phone, not linked to a person
   text: string;
   now: string; // the user's local date and time, e.g. "Sunday 29 Nov, 1:05pm"
   today?: string; // the user's local date, e.g. "2026-11-29"
@@ -114,6 +142,26 @@ Deno.serve(async (req) => {
     return new Response(voice.body, { headers: { ...cors, 'content-type': 'audio/mpeg' } });
   }
 
+  // POST .../poga?plus=1  ->  someone tapped "Poga Plus" (and maybe picked a price)
+  // POST .../poga?report=1 ->  someone flagged a Poga reply
+  if (req.method === 'POST' && (url.searchParams.has('plus') || url.searchParams.has('report'))) {
+    if (!db) return Response.json({ error: 'not set up' }, { status: 404, headers: cors });
+    let note: Record<string, unknown>;
+    try {
+      note = await req.json();
+    } catch {
+      return Response.json({ error: 'bad request' }, { status: 400, headers: cors });
+    }
+    const { error } = url.searchParams.has('plus')
+      ? await db.from('poga_plus_interest').insert({ device_id: cleanId(note.device_id), source: cleanText(note.source, 40), price: cleanText(note.price, 20) })
+      : await db.from('poga_reports').insert({ device_id: cleanId(note.device_id), poga_line: cleanText(note.poga_line, 1000), reason: cleanText(note.reason, 40) });
+    if (error) {
+      console.error(error.message);
+      return Response.json({ error: 'not saved' }, { status: 500, headers: cors });
+    }
+    return Response.json({ ok: true }, { headers: cors });
+  }
+
   // POST .../poga  ->  Poga's reply as JSON
   if (req.method === 'POST') {
     if (!anthropic) return Response.json({ error: 'brain not set up' }, { status: 404, headers: cors });
@@ -123,6 +171,10 @@ Deno.serve(async (req) => {
     } catch {
       return Response.json({ error: 'bad request' }, { status: 400, headers: cors });
     }
+
+    // Free daily limit, counted here too so it can't be skipped by reinstalling.
+    const used = await countReply(cleanId(body.device_id), body.today ?? new Date().toISOString().slice(0, 10));
+    if (used > DAILY_REPLIES) return Response.json({ error: 'daily limit' }, { status: 429, headers: cors });
 
     const history = (body.history ?? []).slice(0, 25);
     const journal = history.length

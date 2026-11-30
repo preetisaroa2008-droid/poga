@@ -37,6 +37,7 @@ type PlansContextValue = {
   addPlans: (plans: Plan[]) => void;
   updatePlan: (id: string, change: Partial<Plan>) => void;
   deletePlan: (id: string) => void;
+  clearPlans: () => void;
 };
 
 const PlansContext = createContext<PlansContextValue | null>(null);
@@ -72,7 +73,9 @@ export function PlansProvider({ children }: { children: ReactNode }) {
     setPlans((old) => old.filter((p) => p.id !== id));
   }, []);
 
-  const value = useMemo(() => ({ plans, addPlans, updatePlan, deletePlan }), [plans, addPlans, updatePlan, deletePlan]);
+  const clearPlans = useCallback(() => setPlans([]), []);
+
+  const value = useMemo(() => ({ plans, addPlans, updatePlan, deletePlan, clearPlans }), [plans, addPlans, updatePlan, deletePlan, clearPlans]);
   return createElement(PlansContext.Provider, { value }, children);
 }
 

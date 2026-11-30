@@ -23,6 +23,7 @@ import NightSky from './src/components/NightSky';
 import TabBar, { Tab } from './src/components/TabBar';
 import { JournalProvider, useJournal } from './src/logic/journal';
 import { PlansProvider } from './src/logic/plans';
+import { UsageProvider } from './src/logic/usage';
 import JournalScreen from './src/screens/JournalScreen';
 import MoodsScreen from './src/screens/MoodsScreen';
 import PlansScreen from './src/screens/PlansScreen';
@@ -46,11 +47,13 @@ export default function App() {
     <SafeAreaProvider>
       <JournalProvider>
         <PlansProvider>
+        <UsageProvider>
         <View style={{ flex: 1, backgroundColor: '#0B0920' }}>
           <NightSky />
           {fontsLoaded && <Screens />}
         </View>
         <StatusBar style="light" />
+        </UsageProvider>
         </PlansProvider>
       </JournalProvider>
     </SafeAreaProvider>

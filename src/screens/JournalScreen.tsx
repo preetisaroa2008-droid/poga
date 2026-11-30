@@ -3,7 +3,8 @@
 // Tap an entry to read it in full, with how you felt and what Poga said.
 
 import { useMemo, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { Alert, Linking, Modal, Pressable, ScrollView, SectionList, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +13,9 @@ import { CloseIcon } from '../components/Icons';
 import Poga from '../components/Poga';
 import { EMOTIONS, TOPIC_LABELS } from '../logic/emotions';
 import { JournalEntry, useJournal } from '../logic/journal';
+import { PRIVACY_URL } from '../logic/links';
+import { usePlans } from '../logic/plans';
+import { useUsage } from '../logic/usage';
 import { startOfDay } from '../logic/pogaVoice';
 import { colors, fonts, radius } from '../theme';
 
@@ -62,6 +66,7 @@ export default function JournalScreen({ onTalk }: { onTalk: () => void }) {
           </View>
         }
         ListEmptyComponent={<EmptyJournal onTalk={onTalk} onSample={addSampleWeek} />}
+        ListFooterComponent={<PrivacyFooter />}
         renderSectionHeader={({ section }) => <Text style={styles.dayTitle}>{section.title}</Text>}
         renderItem={({ item, index }) => (
           <Animated.View entering={FadeInDown.delay(Math.min(index, 6) * 50).duration(400)}>
@@ -189,6 +194,41 @@ function EntrySheet({ entry, onClose }: { entry: JournalEntry | null; onClose: (
   );
 }
 
+// Privacy policy link, and a way to wipe everything Poga has saved.
+function PrivacyFooter() {
+  const { clearJournal } = useJournal();
+  const { clearPlans } = usePlans();
+  const { clearAll } = useUsage();
+  const confirmWipe = () =>
+    Alert.alert('Delete everything?', 'Your whole journal, moods, plans and reminders will be deleted from this phone. This can’t be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete everything',
+        style: 'destructive',
+        onPress: () => {
+          clearJournal();
+          clearPlans();
+          clearAll();
+          Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
+        },
+      },
+    ]);
+  return (
+    <View style={styles.footer}>
+      <Text style={styles.footerText}>Your journal is saved on this phone only.</Text>
+      <View style={styles.footerRow}>
+        <Pressable onPress={() => Linking.openURL(PRIVACY_URL)} hitSlop={8} accessibilityRole="link">
+          <Text style={styles.footerLink}>Privacy policy</Text>
+        </Pressable>
+        <Text style={styles.footerText}>·</Text>
+        <Pressable onPress={confirmWipe} hitSlop={8} accessibilityRole="button">
+          <Text style={[styles.footerLink, { color: colors.danger }]}>Delete all my data</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 function EmptyJournal({ onTalk, onSample }: { onTalk: () => void; onSample: () => void }) {
   return (
     <View style={{ alignItems: 'center', marginTop: 30 }}>
@@ -206,6 +246,10 @@ function EmptyJournal({ onTalk, onSample }: { onTalk: () => void; onSample: () =
 }
 
 const styles = StyleSheet.create({
+  footer: { alignItems: 'center', gap: 8, marginTop: 34 },
+  footerRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  footerText: { color: colors.faintText, fontFamily: fonts.body, fontSize: 12.5 },
+  footerLink: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 12.5 },
   title: { color: colors.text, fontFamily: fonts.display, fontSize: 36, letterSpacing: -0.5 },
   subtitle: { color: colors.subtleText, fontFamily: fonts.body, fontSize: 14, marginTop: 2 },
   dayTitle: { color: colors.subtleText, fontFamily: fonts.bodySemi, fontSize: 12.5, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 20, marginBottom: 10 },

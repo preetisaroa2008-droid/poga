@@ -7,12 +7,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Poga from '../components/Poga';
 import SupportSheet from '../components/SupportSheet';
+import { PRIVACY_URL } from '../logic/links';
 import { colors, fonts, radius } from '../theme';
 
 const WELCOME_KEY = 'poga.welcome.v1';
@@ -65,7 +66,7 @@ export default function WelcomeScreen({ onDone }: { onDone: () => void }) {
 
           <View style={styles.points}>
             <Point text="I'm an AI friend and journal. I'm not a therapist, and I can get things wrong." />
-            <Point text="Your journal stays on this phone." />
+            <Point text="Your journal is saved on this phone, not on our servers." />
             <Point text="If you're ever not safe, I'll point you to real people who can help." />
           </View>
 
@@ -77,6 +78,13 @@ export default function WelcomeScreen({ onDone }: { onDone: () => void }) {
           <Pressable onPress={() => setUnder18(true)} hitSlop={10} accessibilityRole="button">
             <Text style={styles.link}>I'm under 18</Text>
           </Pressable>
+          <Text style={styles.legal}>
+            By continuing you agree to Poga's{' '}
+            <Text style={styles.legalLink} onPress={() => Linking.openURL(PRIVACY_URL)}>
+              privacy policy
+            </Text>
+            . When you talk, your words are sent securely to our AI to write Poga's reply.
+          </Text>
         </Animated.View>
       )}
 
@@ -109,5 +117,7 @@ const styles = StyleSheet.create({
   primaryText: { fontFamily: fonts.bodyBold, fontSize: 16.5, color: '#1E1236' },
   secondary: { borderRadius: radius.pill, paddingVertical: 15, alignItems: 'center', backgroundColor: colors.cardStrong },
   secondaryText: { fontFamily: fonts.bodySemi, fontSize: 15.5, color: colors.text },
+  legal: { fontFamily: fonts.body, fontSize: 12, lineHeight: 18, color: colors.faintText, textAlign: 'center', marginTop: 4 },
+  legalLink: { color: colors.subtleText, fontFamily: fonts.bodySemi, textDecorationLine: 'underline' },
   link: { fontFamily: fonts.bodyMedium, fontSize: 14.5, color: colors.faintText, textAlign: 'center', paddingVertical: 6 },
 });

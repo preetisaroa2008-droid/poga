@@ -32,6 +32,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassCard, MoodChip, SafetyLine } from '../components/Common';
 import { KeyboardIcon, MicIcon, PauseIcon, SendIcon, SpeakerIcon } from '../components/Icons';
 import Poga, { colorForMood, PogaMood } from '../components/Poga';
+import PlusSheet, { PlusSource } from '../components/PlusSheet';
 import SupportSheet from '../components/SupportSheet';
 import { detectEmotions, EMOTIONS, EmotionId } from '../logic/emotions';
 import { JournalEntry, makeId, useJournal } from '../logic/journal';
@@ -41,6 +42,7 @@ import {
   followUpReply,
   greetingFor,
   liveFace,
+  outOfTalksLine,
   PogaResponse,
   smallTalk,
   spokenVersion,
@@ -50,7 +52,8 @@ import {
 import { findPlans, fromDateAndTime, FoundPlan, Plan, planToFollowUp, usePlans, whenLabel } from '../logic/plans';
 import { askForNotifications, cancelReminders, scheduleReminders } from '../logic/reminders';
 import { needsCrisisSupport } from '../logic/safety';
-import { askCloud } from '../logic/pogaCloud';
+import { askCloud, OUT_OF_TALKS, reportReply } from '../logic/pogaCloud';
+import { FREE_TALKS_PER_DAY, useUsage } from '../logic/usage';
 import { speak, stopSpeaking } from '../logic/pogaSpeaker';
 import { useVoice } from '../logic/useVoice';
 import { colors, fonts, radius } from '../theme';
@@ -68,6 +71,9 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
   const [notedPlans, setNotedPlans] = useState<Plan[]>([]);
   const [remindersOn, setRemindersOn] = useState(false);
   const voice = useVoice();
+  const usage = useUsage();
+  const [plusOpen, setPlusOpen] = useState<PlusSource | null>(null);
+  const [reported, setReported] = useState(false);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [typed, setTyped] = useState('');
@@ -260,13 +266,24 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
     }
     // Ask the cloud brain if it's set up; otherwise use Poga's on-phone brain.
     // Crisis replies always come from the phone so they're instant and reliable.
-    const cloud = local.crisis ? Promise.resolve(null) : askCloud(clean, entries, plans, followPlan);
+    // Free plan: once today's talks are used up, Poga still saves what you said
+    // to your journal, but skips the full (AI) reply. Crisis is never limited.
+    const limitedHere = !local.crisis && !usage.canTalk(startedAt);
+    const cloud = local.crisis || limitedHere ? Promise.resolve(null) : askCloud(clean, entries, plans, followPlan);
 
-    cloud.then(async (fromCloud) => {
+    cloud.then(async (answer) => {
+      const limited = limitedHere || answer === OUT_OF_TALKS;
+      const fromCloud = answer === OUT_OF_TALKS ? null : answer;
       // a short pause so Poga looks like it's thinking, even when it's instant
       const wait = 700 - (Date.now() - startedAt);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      const reply: PogaResponse = fromCloud && !local.crisis ? { ...fromCloud, crisis: fromCloud.crisis } : { ...local };
+      let reply: PogaResponse = fromCloud && !local.crisis ? { ...fromCloud, crisis: fromCloud.crisis } : { ...local };
+      if (limited) {
+        reply = { ...reply, line: outOfTalksLine(), pattern: undefined, ideas: [], smallTalk: false, face: undefined, outOfTalks: true };
+      } else if (!reply.crisis) {
+        usage.recordReply();
+      }
+      setReported(false);
 
       // Plans you mentioned ("exam tomorrow at 9").
       const found: FoundPlan[] = fromCloud
@@ -337,11 +354,11 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
       setMood(reply.crisis ? 'caring' : (reply.face ?? (reply.smallTalk ? 'happy' : (rough ?? reading.primary))));
       setBounceKey((k) => k + 1);
 
-      if (reply.crisis) {
+      if (reply.crisis || limited) {
         handsFreeRef.current = false;
         setHandsFree(false);
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
-        setSupport({ open: true, urgent: true });
+        if (reply.crisis) setSupport({ open: true, urgent: true });
       } else {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
@@ -406,8 +423,11 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
             <Animated.View key="idle" entering={FadeIn.duration(500)} style={{ alignItems: 'center' }}>
               <Text style={styles.pogaLine}>{greeting}</Text>
               {!followUpLine && <Text style={styles.hint}>
-                {voice.available ? "tap the mic and just talk. i'll remember it for you." : 'tap the mic and talk to me. i’ll remember it for you.'}
+                {usage.talksLeft === 0 && !usage.inTalk()
+                  ? "that's our free talks for today. you can still talk and i'll save it to your journal."
+                  : voice.available ? "tap the mic and just talk. i'll remember it for you." : 'tap the mic and talk to me. i’ll remember it for you.'}
               </Text>}
+              <TalksLeft left={usage.talksLeft} onPlus={() => setPlusOpen('talk_badge')} />
             </Animated.View>
           )}
 
@@ -476,6 +496,20 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
                 </Animated.View>
               )}
 
+              {response.outOfTalks && (
+                <Animated.View entering={FadeInDown.delay(250).duration(500)}>
+                  <GlassCard style={styles.insightCard}>
+                    <Text style={styles.cardLabel}>free talks used up</Text>
+                    <Text style={styles.cardText}>
+                      You've had your {FREE_TALKS_PER_DAY} free talks today. They come back at midnight. Until then I'll keep saving what you tell me.
+                    </Text>
+                    <Pressable onPress={() => setPlusOpen('limit')} style={styles.remindBtn} accessibilityRole="button">
+                      <Text style={styles.remindBtnText}>want more? see Poga Plus</Text>
+                    </Pressable>
+                  </GlassCard>
+                </Animated.View>
+              )}
+
               {response.pattern && (
                 <Animated.View entering={FadeInDown.delay(350).duration(500)}>
                   <GlassCard style={styles.insightCard}>
@@ -508,6 +542,23 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
                     <Text style={styles.savedText}>saved to your journal ›</Text>
                   </Pressable>
                 </Animated.View>
+              )}
+
+              {/* Google Play asks AI apps to let people flag a bad reply. */}
+              {!response.crisis && !response.outOfTalks && (
+                <Pressable
+                  onPress={() => {
+                    if (reported) return;
+                    setReported(true);
+                    reportReply(response.line, 'user_flagged');
+                  }}
+                  hitSlop={8}
+                  style={styles.reportBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Report this reply"
+                >
+                  <Text style={styles.reportText}>{reported ? 'thanks, we’ll look at that reply' : 'reply felt off? report it'}</Text>
+                </Pressable>
               )}
             </View>
           )}
@@ -571,8 +622,25 @@ export default function TalkScreen({ onOpenJournal }: { onOpenJournal: () => voi
         </View>
       </View>
 
+      <PlusSheet visible={!!plusOpen} source={plusOpen ?? 'talk_badge'} onClose={() => setPlusOpen(null)} />
       <SupportSheet visible={support.open} urgent={support.urgent} onClose={() => setSupport({ open: false, urgent: false })} />
     </KeyboardAvoidingView>
+  );
+}
+
+// "2 of 3 free talks left today · Poga Plus"
+function TalksLeft({ left, onPlus }: { left: number; onPlus: () => void }) {
+  return (
+    <Pressable onPress={onPlus} hitSlop={8} style={styles.talksLeft} accessibilityRole="button" accessibilityLabel="See Poga Plus">
+      <View style={styles.talkDots}>
+        {Array.from({ length: FREE_TALKS_PER_DAY }, (_, i) => (
+          <View key={i} style={[styles.talkDot, i < left && styles.talkDotOn]} />
+        ))}
+      </View>
+      <Text style={styles.talksLeftText}>
+        {left} of {FREE_TALKS_PER_DAY} free talks left today · <Text style={styles.plusLink}>Poga Plus</Text>
+      </Text>
+    </Pressable>
   );
 }
 
@@ -701,5 +769,13 @@ const styles = StyleSheet.create({
   typeRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
   input: { flex: 1, minHeight: 44, maxHeight: 140, color: colors.text, fontFamily: fonts.body, fontSize: 16.5, lineHeight: 23, paddingHorizontal: 6, paddingTop: 8, paddingBottom: 8 },
   sendBtn: { width: 42, height: 42, borderRadius: 21, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+  reportBtn: { alignSelf: 'center', marginTop: 14, padding: 6 },
+  reportText: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 12 },
+  talksLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 18, paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder },
+  talkDots: { flexDirection: 'row', gap: 4 },
+  talkDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.14)' },
+  talkDotOn: { backgroundColor: colors.accent },
+  talksLeftText: { color: colors.subtleText, fontFamily: fonts.bodyMedium, fontSize: 12.5 },
+  plusLink: { color: colors.lilac, fontFamily: fonts.bodySemi },
   cancel: { color: colors.faintText, fontFamily: fonts.bodyMedium, fontSize: 12.5, textAlign: 'center', marginTop: 8 },
 });

@@ -10,6 +10,7 @@ import { EMOTIONS, TOPIC_LABELS } from './emotions';
 import { JournalEntry } from './journal';
 import { Plan, whenLabel } from './plans';
 import { PogaFace, PogaResponse } from './pogaVoice';
+import { getDeviceId } from './usage';
 
 const URL_ = process.env.EXPO_PUBLIC_POGA_URL;
 const KEY = process.env.EXPO_PUBLIC_POGA_KEY;
@@ -34,6 +35,9 @@ function isoDate(time: number): string {
 export type CloudPlan = { title: string; date: string; time: string };
 export type CloudReply = PogaResponse & { cloudPlans: CloudPlan[] };
 
+// The cloud says this phone has used up today's free talks.
+export const OUT_OF_TALKS = 'out_of_talks' as const;
+
 const FACES: PogaFace[] = ['hello', 'laughing', 'love', 'surprised'];
 
 // Ask the cloud brain. Returns null if it isn't set up or doesn't answer in time.
@@ -43,8 +47,9 @@ export async function askCloud(
   plans: Plan[],
   followUp: Plan | null,
   now = Date.now(),
-): Promise<CloudReply | null> {
+): Promise<CloudReply | typeof OUT_OF_TALKS | null> {
   if (!cloudEnabled) return null;
+  const deviceId = await getDeviceId();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
@@ -53,6 +58,7 @@ export async function askCloud(
       headers: { ...authHeaders(), 'Content-Type': 'application/json' },
       signal: controller.signal,
       body: JSON.stringify({
+        device_id: deviceId,
         text,
         now: describeTime(now),
         today: isoDate(now),
@@ -72,6 +78,7 @@ export async function askCloud(
           : null,
       }),
     });
+    if (res.status === 429) return OUT_OF_TALKS;
     if (!res.ok) return null;
     const data = await res.json();
     if (typeof data.line !== 'string') return null;
@@ -103,4 +110,31 @@ export async function askCloud(
 export function cloudVoiceSource(text: string): { uri: string; headers: Record<string, string> } | null {
   if (!cloudEnabled || !cloudVoice) return null;
   return { uri: `${URL_}?speak=${encodeURIComponent(text.slice(0, 900))}`, headers: authHeaders() };
+}
+
+// Send a small note to the cloud (Poga Plus interest, or a reported reply).
+// Returns true if it was saved. Nothing personal is sent beyond what you see.
+async function sendNote(kind: 'plus' | 'report', fields: Record<string, string>): Promise<boolean> {
+  if (!cloudEnabled) return false;
+  try {
+    const res = await fetch(`${URL_}?${kind}=1`, {
+      method: 'POST',
+      headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device_id: await getDeviceId(), ...fields }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+// Someone tapped "Poga Plus" and (maybe) picked a fair price.
+export function sendPlusInterest(source: string, price?: string): Promise<boolean> {
+  return sendNote('plus', { source, price: price ?? '' });
+}
+
+// Someone flagged one of Poga's replies as wrong, hurtful or inappropriate.
+// Google Play asks AI apps to have this button.
+export function reportReply(pogaLine: string, reason: string): Promise<boolean> {
+  return sendNote('report', { poga_line: pogaLine.slice(0, 1000), reason });
 }

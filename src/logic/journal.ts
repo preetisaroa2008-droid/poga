@@ -34,6 +34,7 @@ type JournalContextValue = {
   deleteEntry: (id: string) => void;
   addSampleWeek: () => void;
   removeSamples: () => void;
+  clearJournal: () => void;
 };
 
 const JournalContext = createContext<JournalContextValue | null>(null);
@@ -75,9 +76,11 @@ export function JournalProvider({ children }: { children: ReactNode }) {
     setEntries((old) => old.filter((e) => !e.sample));
   }, []);
 
+  const clearJournal = useCallback(() => setEntries([]), []);
+
   const value = useMemo(
-    () => ({ entries, loaded, addEntry, deleteEntry, addSampleWeek, removeSamples }),
-    [entries, loaded, addEntry, deleteEntry, addSampleWeek, removeSamples],
+    () => ({ entries, loaded, addEntry, deleteEntry, addSampleWeek, removeSamples, clearJournal }),
+    [entries, loaded, addEntry, deleteEntry, addSampleWeek, removeSamples, clearJournal],
   );
   return createElement(JournalContext.Provider, { value }, children);
 }
